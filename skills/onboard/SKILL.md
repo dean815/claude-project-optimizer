@@ -1,15 +1,15 @@
 ---
 name: onboard
-description: This skill should be used when the user asks to "onboard this project", "onboard this repo", "optimize this project", "set up this project for Claude", "run project onboarding", "get this repo properly configured", or accepts the first-session onboarding offer emitted by the project-optimizer SessionStart hook. Scans the project, interviews only about what cannot be detected, then proposes a plan covering plugin/MCP scoping, CLAUDE.md, directory organization, and GitHub configuration. Use the audit skill instead when the user only wants a report and no changes.
+description: This skill should be used when the user asks to "onboard this project", "onboard this repo", "optimize this project", "set up this project for Claude", "run project onboarding", "get this repo properly configured", or accepts the first-session onboarding offer emitted by the project-optimizer SessionStart hook. Scans the project, interviews only about what cannot be detected, then proposes a plan covering plugin/MCP scoping, CLAUDE.md, directory organization, GitHub configuration, and the user's own checklist of standing workflows. Use the audit skill instead when the user only wants a report and no changes.
 argument-hint: "[path] [--area plugins|claude-md|layout|github] [--plan-only]"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, AskUserQuestion, Skill
 ---
 
 # Project Onboarding
 
-Bring a project directory to a well-configured baseline across six areas: which
+Bring a project directory to a well-configured baseline across five areas: which
 plugins and MCP servers load, CLAUDE.md quality, directory organization, GitHub
-configuration, the project's session-naming short code, and issue tracking.
+configuration, and the user's own standing workflows.
 
 **The governing rule: propose a complete plan, change nothing until the user
 approves it.** No file is written, no `gh` mutation is issued, and no registry
@@ -117,7 +117,7 @@ a CLAUDE.md exists, or whether there is a git remote. The scan knows all of thes
 
 ### 4. Build the plan
 
-Compose proposed changes across the six areas. Consult the references rather than
+Compose proposed changes across the five areas. Consult the references rather than
 improvising:
 
 | Area | Reference (under `${CLAUDE_PLUGIN_ROOT}/references/`) | Produces |
@@ -126,23 +126,20 @@ improvising:
 | CLAUDE.md | `claude-md-template.md` | `CLAUDE.md` |
 | Layout | `layout-checks.md` | Moves, additions, `.gitignore` edits |
 | GitHub | `github-checklist.md` | `gh` commands, `.github/` files |
-| Session naming | `session-naming.md` | `.claude/settings.json` (`env`), `~/.claude/session-name-shortnames.json` |
-| Issue tracking | (machine-local, see below) | a Linear issue label + `~/.claude/linear-sync/registry.json` |
+| Standing workflows | `workflows.md` | whatever each failing check's `fix` describes |
 
-Session naming is the only area that writes outside the project — it registers the
-project's short code in a user-level map. Skip the area entirely when
-`~/.claude/session-name-shortnames.json` does not exist; that means the naming system
-is not installed on this machine, and inventing the file would strand a code nothing
-reads.
+**Standing workflows come from the user, not from this plugin.** The scan's
+`workflows` block holds the user's own checklist, evaluated for this project. Read
+`workflows.md` for the format. For each check where `applies` is true:
 
-Issue tracking follows the same rule. Skip the area entirely when
-`~/.claude/linear-sync/registry.json` does not exist — that means the Linear
-companion is not installed here. When it exists, read it: if
-`.projects["<absolute-path>"].status` is already `tracked`, there is nothing to
-propose. Otherwise propose one item — **Track in Linear: create the workspace
-issue label `<slug>` and add the project to the sync allowlist** — and note that
-it deliberately creates no Linear project or team. This area used to be a separate
-first-session prompt; it lives here now so a project is offered once, not twice.
+- `pass: false` — propose one plan item. Use the check's `title` as the item and its
+  `fix` as what to do. `fix` is the user's own instruction, written for this purpose.
+- `level: optional` — ask whether this project needs it. Never assume it does.
+- `pass: null` — the system that check reads is not on this machine. Say nothing.
+
+When `workflows.configured` is false there is no checklist. Skip the area, and say
+once, in the closing summary, that one can be added. When the block carries an
+`error`, report the error and skip the area.
 
 **Delegate rather than duplicate.** When the project already has a CLAUDE.md and
 the `claude-md-management` plugin is installed, invoke the Skill tool with
@@ -151,6 +148,12 @@ template is for projects that have none. When `claude-code-setup` is installed,
 `claude-code-setup:claude-automation-recommender` is the better source for hook
 and agent suggestions. When neither is installed, work from the references and do
 not mention the delegation.
+
+**Measure before scoping plugins.** `claude plugin list --json` shows what is
+enabled for this project and from which scope, `claude plugin details <name>` gives
+a plugin's cost in every session, and `/doctor` lists extensions that are enabled
+and unused. Base toggles on those. `plugin-matrix.md` is a fallback for a machine
+where they cannot be run.
 
 ### 5. Present the plan
 
@@ -183,13 +186,11 @@ project in a coherent state:
 2. Claude configuration (`.claude/settings.json`, `.mcp.json`)
 3. Layout moves
 4. GitHub remote changes
-5. User-level registration (`~/.claude/session-name-shortnames.json`)
-6. Issue tracking — invoke the Skill tool with skill `linear-track` and pass the
-   project's absolute path as the argument
+5. Standing-workflow items, each as its check's `fix` describes
 
-Register the short code last, after the project's own `.claude/settings.json` carries
-the matching `env` prefix. That ordering means a failure never leaves a code claimed in
-the user-level map for a project that was not configured to use it.
+Workflow items go last because several of them register the project with something
+outside it. That ordering means a failure never leaves a project registered
+elsewhere before its own files were in place.
 
 Report each result as it happens. When a step fails, say so plainly, stop that
 area, and continue with the others rather than aborting everything.
@@ -212,18 +213,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<absolute-path>" optimized
 Record nothing only when the user reviewed a real plan and declined all of it —
 that deliberately leaves the offer live.
 
-When the issue-tracking area was proposed and the user declined **that item** while
-approving others, record the decline in the companion registry too, so it is not
-re-asked (the hook keys off this plugin's registry, but a later `linear-track` run
-should see the choice):
-
-```bash
-REG="$HOME/.claude/linear-sync/registry.json"; DIR="<absolute-path>"; tmp="$(mktemp)"
-[ -f "$REG" ] && jq --arg p "$DIR" --arg slug "$(basename "$DIR")" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '.projects[$p] = ((.projects[$p] // {}) + {slug:$slug, status:"declined", createdAt:$now})' \
-  "$REG" > "$tmp" && mv "$tmp" "$REG"
-``` A project already in good shape is
-recorded as `optimized`; otherwise the hook re-offers it every session forever.
+A project already in good shape is recorded as `optimized`; otherwise the hook
+re-offers it every session forever.
 
 Close with a short summary of what changed, what was skipped and why, and any
 follow-up worth doing later.
@@ -255,6 +246,8 @@ follow-up worth doing later.
   categories with exact `gh` commands
 - **`${CLAUDE_PLUGIN_ROOT}/references/layout-checks.md`** — Concrete directory
   organization checks and what to propose for each finding
+- **`${CLAUDE_PLUGIN_ROOT}/references/workflows.md`** — The user's standing-workflow
+  checklist: its format, what the scan reports, and how to act on it
 
 These references are shared with the `audit` skill.
 

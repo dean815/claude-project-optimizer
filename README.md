@@ -42,7 +42,7 @@ Only the skills write, and only after approval.
 | `skills/audit/` | Read-only gap report; batch mode ranks many projects |
 | `skills/archive/` | Retire a project without orphaning its state |
 | `skills/skip/` | Records a directory as declined or snoozed |
-| `references/` | Archetypes, plugin matrix, CLAUDE.md template, GitHub checklist, layout checks — shared by `onboard` and `audit` |
+| `references/` | Archetypes, plugin matrix, CLAUDE.md template, GitHub checklist, layout checks, standing-workflow checklist format — shared by `onboard` and `audit` |
 
 ## Usage
 
@@ -86,6 +86,11 @@ never deletes.
 hygiene files (`.gitignore`, no tracked secrets), collaboration config (branch
 protection, PR and issue templates, CODEOWNERS), and automation (CI, Dependabot,
 secret scanning).
+
+**Standing workflows** — your own checklist of what every project should be joined
+to: an issue tracker, an agent runner, a shared instruction file. The plugin ships
+no list. Write yours once as `workflows.json` and every scan checks each project
+against it. See [references/workflows.md](references/workflows.md).
 
 **Archiving always plans first.** A dry run is the default posture, not a flag:
 every invocation inventories, plans, and presents before asking what to do. Dry
@@ -144,6 +149,9 @@ and rebuilt rather than causing failures.
 
 Set `PROJECT_OPTIMIZER_HOME` to relocate all state. The test suite uses this to
 sandbox itself; without it, tests write fixtures into the real registry.
+
+Your standing-workflow checklist, if you write one, lives in the same directory as
+`workflows.json`. Start from `references/workflows.example.json`.
 
 ## Safety guarantees
 

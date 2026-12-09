@@ -59,8 +59,8 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-**dean.h.hicks@gmail.com**.
+reported to the maintainer through the contact details on their GitHub profile,
+[@dean815](https://github.com/dean815).
 
 All complaints will be reviewed and investigated promptly and fairly.
 

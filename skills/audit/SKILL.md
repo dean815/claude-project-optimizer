@@ -26,7 +26,7 @@ otherwise.
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/scan-project.sh" "<project-path>"
 ```
 
-Report findings grouped by the four areas, each rated:
+Report findings grouped by area, each rated:
 
 - **Blocking** — actively harmful right now: a tracked secret, a public repo with
   no license, credentials in a committed file
@@ -40,6 +40,21 @@ closing line rather than enumerating passes — the value is in the gaps.
 
 For each finding, give the concrete remedy: the exact command, file, or setting.
 A finding the user cannot act on is noise.
+
+### Standing workflows
+
+The scan's `workflows` block holds the user's own checklist, evaluated for this
+project (format in `references/workflows.md`). For each check where `applies` is
+true:
+
+- `pass: false` and `level: required` — a **Gap**. Quote the check's `title` and
+  give its `fix` as the remedy
+- `pass: false` and `level: optional` — **Polish**. Say that it is optional, so the
+  user decides per project
+- `pass: null` — the system that check reads is not on this machine. Say nothing
+
+When `workflows.configured` is false there is no checklist; skip this part without
+comment. When the block carries an `error`, report the error once.
 
 ### Drift versus gap
 
@@ -81,8 +96,13 @@ them from the ranking.
 
 Present the remaining projects as a single ranked table:
 
-| Project | Stack | CLAUDE.md | README | Scoped config | Blocking | Gaps | Last commit |
-|---|---|---|---|---|---|---|---|
+| Project | Stack | CLAUDE.md | README | Scoped config | Workflows | Blocking | Gaps | Last commit |
+|---|---|---|---|---|---|---|---|---|
+
+The Workflows column carries `workflows.missingRequired` and
+`workflows.missingOptional` from the scan, for example `1 required, 2 optional`.
+Leave it out when no project has a checklist. Count each missing required check as
+a gap.
 
 Rank by a stated rule: blocking findings first, then gap count, then recency from
 `git.lastCommitEpoch`. State the rule in the output so the ordering is legible
@@ -140,6 +160,8 @@ Shared with the `onboard` skill:
 - **`${CLAUDE_PLUGIN_ROOT}/references/github-checklist.md`** — What "properly
   configured" means for each GitHub category
 - **`${CLAUDE_PLUGIN_ROOT}/references/layout-checks.md`** — Directory organization checks
+- **`${CLAUDE_PLUGIN_ROOT}/references/workflows.md`** — The user's standing-workflow
+  checklist and what the scan reports for it
 
 ### Scripts
 
