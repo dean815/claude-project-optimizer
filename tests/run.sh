@@ -350,5 +350,108 @@ done
 
 # --------------------------------------------------------------------------
 echo
+echo "[standing workflows]"
+# The checklist is the user's own file. These tests feed the scan fixture
+# checklists through PROJECT_OPTIMIZER_WORKFLOWS and never read a real one.
+SCAN="$ROOT/scripts/scan-project.sh"
+WFR="$TMP/wf repo"     # the space is deliberate: $path must reach jq intact
+WFN="$TMP/wf-plain"
+mkdir -p "$WFR" "$WFN"
+( cd "$WFR" && git init -q && git remote add origin git@github.com:Example/Thing.git \
+  && printf '@AGENTS.md\n' > CLAUDE.md && : > AGENTS.md )
+: > "$WFN/notes.md"
+WFR_ABS="$(cd "$WFR" && pwd)"
+wfpass()   { printf '%s' "$1" | jq -r --arg id "$2" '.checks[] | select(.id == $id) | .pass | tostring'; }
+wfdetail() { printf '%s' "$1" | jq -r --arg id "$2" '.checks[] | select(.id == $id) | .detail'; }
+is() { [ "$1" = "$2" ] && echo true || echo false; }
+
+NOCL="$(PROJECT_OPTIMIZER_WORKFLOWS="$TMP/absent.json" bash "$SCAN" "$WFR" --no-github 2>/dev/null \
+  | jq -c '.workflows')"
+assert "$(is "$NOCL" '{"configured":false}')" "no checklist file reports configured:false"
+
+jq -n --arg p "$WFR_ABS" '{projects: {($p): {status: "tracked"}}}' > "$TMP/tracker.json"
+cat > "$TMP/wf.json" <<EOF
+{"version":1,"checks":[
+ {"id":"files","appliesTo":"git","check":{"files":["AGENTS.md","CLAUDE.md"],"contains":{"file":"CLAUDE.md","text":"@AGENTS.md"}}},
+ {"id":"absent-file","appliesTo":"git","level":"optional","check":{"files":[".codex/config.toml"]},"fix":"add it"},
+ {"id":"tracker","check":{"json":{"file":"$TMP/tracker.json","filter":"(.projects[\$path].status // \"\") == \"tracked\""}}},
+ {"id":"repo-var","appliesTo":"git","check":{"json":{"file":"$TMP/tracker.json","filter":"\$repo == \"example/thing\" and \$name == \"wf repo\""}}},
+ {"id":"with","check":{"json":{"file":"$TMP/tracker.json","with":{"t":"$TMP/tracker.json"},"filter":"(\$t[0].projects | length) == 1"}}},
+ {"id":"gone","level":"optional","check":{"json":{"file":"$TMP/not-installed.json","filter":"true"}}},
+ {"id":"escape","check":{"files":["../tracker.json"]}},
+ {"id":"abs","check":{"contains":{"file":"/etc/hosts","text":"localhost"}}}
+]}
+EOF
+WF="$(PROJECT_OPTIMIZER_WORKFLOWS="$TMP/wf.json" bash "$SCAN" "$WFR" --no-github 2>/dev/null \
+  | jq -c '.workflows')"
+assert "$(is "$(wfpass "$WF" files)" true)"       "files and contains pass together"
+assert "$(is "$(wfpass "$WF" absent-file)" false)" "a missing file fails its check"
+assert "$(is "$(wfpass "$WF" tracker)" true)"     "a json check receives the project path, spaces and all"
+assert "$(is "$(wfpass "$WF" repo-var)" true)"    "\$repo is owner/name in lower case and \$name is the folder"
+assert "$(is "$(wfpass "$WF" with)" true)"        "a second file is readable through 'with'"
+assert "$(is "$(wfpass "$WF" gone)" null)"        "a check whose system is absent reports pass:null, not a failure"
+assert "$(is "$(wfpass "$WF" escape)" false)"     "a path containing .. is refused"
+assert "$(is "$(wfpass "$WF" abs)" false)"        "an absolute path in a project check is refused"
+case "$(wfdetail "$WF" escape)" in "refused path"*) ok "a refused path says so in detail" ;; *) bad "a refused path says so in detail" ;; esac
+assert "$(is "$(printf '%s' "$WF" | jq -c '[.missingRequired, .missingOptional, .unavailable]')" '[2,1,1]')" \
+  "the summary counts required, optional and unavailable separately"
+assert "$(is "$(printf '%s' "$WF" | jq -r '.checks[] | select(.id == "absent-file") | .fix')" 'add it')" \
+  "the user's fix text is passed through"
+
+# A git-only check does not apply to a folder that is not a repository.
+WFP="$(PROJECT_OPTIMIZER_WORKFLOWS="$TMP/wf.json" bash "$SCAN" "$WFN" --no-github 2>/dev/null \
+  | jq -c '.workflows')"
+assert "$(is "$(printf '%s' "$WFP" | jq -c '.checks[] | select(.id == "files") | [.applies, .pass]')" '[false,null]')" \
+  "a git-only check does not apply outside a repository"
+assert "$(is "$(wfpass "$WFP" tracker)" false)" "an 'all' check still runs outside a repository"
+
+# A broken checklist must never break the rest of the scan.
+printf '{"checks": "nope"}' > "$TMP/bad1.json"
+printf 'not json at all'    > "$TMP/bad2.json"
+for b in bad1 bad2; do
+  BADOUT="$(PROJECT_OPTIMIZER_WORKFLOWS="$TMP/$b.json" bash "$SCAN" "$WFR" --no-github 2>/dev/null)"
+  assert "$(printf '%s' "$BADOUT" | jq -e '(.workflows.error | type) == "string" and .git.isRepo == true' >/dev/null 2>&1 && echo true || echo false)" \
+    "an invalid checklist ($b) is reported as an error and the scan still completes"
+done
+
+# A folder name carrying shell and jq syntax must be handled as data.
+EVIL="$TMP/we\"ird \$(touch $TMP/WF_PWNED) dir"
+mkdir -p "$EVIL"
+EVILOUT="$(PROJECT_OPTIMIZER_WORKFLOWS="$TMP/wf.json" bash "$SCAN" "$EVIL" --no-github 2>/dev/null)"
+if [ -f "$TMP/WF_PWNED" ]; then bad "a hostile folder name cannot run code through a check"
+else ok "a hostile folder name cannot run code through a check"; fi
+assert "$(printf '%s' "$EVILOUT" | jq -e '.workflows.configured == true' >/dev/null 2>&1 && echo true || echo false)" \
+  "a hostile folder name still yields valid output"
+
+# The example that ships with the plugin must itself be a working checklist.
+EX="$(PROJECT_OPTIMIZER_WORKFLOWS="$ROOT/references/workflows.example.json" bash "$SCAN" "$WFR" --no-github 2>/dev/null \
+  | jq -c '.workflows')"
+assert "$(printf '%s' "$EX" | jq -e '.configured == true and (has("error") | not) and (.checks | length) >= 3' >/dev/null 2>&1 && echo true || echo false)" \
+  "the shipped example checklist evaluates without error"
+assert "$(is "$(wfpass "$EX" instruction-files)" true)" "the shipped example's instruction-files check works"
+
+# --------------------------------------------------------------------------
+echo
+echo "[public repo hygiene]"
+# This repository is public and has to work for anyone who installs it. These
+# catch the obvious ways one person's details get back in.
+if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  LEAKS="$(git -C "$ROOT" grep -n -I -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.(com|net|org|io|me|dev)' -- . ':!LICENSE' ':!tests/run.sh' 2>/dev/null \
+    | grep -v -E 'git@github\.com|@example\.|noreply' || true)"
+  assert "$([ -z "$LEAKS" ] && echo true || echo false)" "no email address in tracked files"
+fi
+for m in plugin.json marketplace.json; do
+  assert "$(jq -e '[.. | objects | has("email")] | any | not' "$ROOT/.claude-plugin/$m" >/dev/null 2>&1 && echo true || echo false)" \
+    "$m carries no email field"
+done
+HOMEPATHS="$(grep -rn -E '/(Users|home)/[A-Za-z0-9_-]+/' "$ROOT/skills" "$ROOT/references" "$ROOT/scripts" "$ROOT/hooks" 2>/dev/null \
+  | grep -v -E '/(Users|home)/you/' || true)"
+assert "$([ -z "$HOMEPATHS" ] && echo true || echo false)" "no private home path in skills, references, scripts or hooks"
+VERS="$(jq -r '.version' "$ROOT/.claude-plugin/plugin.json") $(jq -r '.metadata.version' "$ROOT/.claude-plugin/marketplace.json") $(jq -r '.plugins[0].version' "$ROOT/.claude-plugin/marketplace.json")"
+assert "$(printf '%s' "$VERS" | awk '{print ($1 == $2 && $2 == $3) ? "true" : "false"}')" \
+  "the version is the same in plugin.json and both places in marketplace.json ($VERS)"
+
+# --------------------------------------------------------------------------
+echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

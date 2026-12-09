@@ -13,5 +13,5 @@ node_modules/
 
 # Test fixtures
 .test-tmp/
-# Dean's personal guidelines stay local in public repos
-.claude/dean-guidelines.md
+# Personal guideline files stay local: this repo is public
+.claude/*-guidelines.md

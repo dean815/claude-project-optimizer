@@ -1,10 +1,9 @@
 {
   "name": "project-optimizer",
-  "version": "0.3.0",
-  "description": "Onboards new project directories: tunes plugins and MCP servers to the project, writes a well-constructed CLAUDE.md, checks directory organization, and verifies GitHub configuration.",
+  "version": "0.4.0",
+  "description": "Onboards project directories: tunes plugins and MCP servers to the project, writes a well-constructed CLAUDE.md, checks directory organization, verifies GitHub configuration, and checks each project against your own checklist of standing workflows.",
   "author": {
-    "name": "Dean Hicks",
-    "email": "dean.h.hicks@gmail.com"
+    "name": "Dean Hicks"
   },
   "license": "MIT",
   "keywords": [

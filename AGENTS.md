@@ -27,6 +27,11 @@ State lives outside the repo at `~/.claude/project-optimizer/registry.json`,
 keyed by absolute path. `session-start.sh` and `registry.sh` must canonicalize
 paths identically (`cd … && pwd`) or entries silently never match.
 
+The standing-workflow checklist is the user's data, not the plugin's. It lives in
+the same state directory as `workflows.json`; `scan-project.sh` evaluates it and
+`references/workflows.md` documents the format. The repo carries a generic example
+only.
+
 `references/` is shared by the `onboard` and `audit` skills. Moving a file there
 breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in each.
 
@@ -70,6 +75,11 @@ breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in ea
 
 ## Do not
 
+- **Never put anything personal in this repo.** It is public and has to work for
+  anyone who installs it: no names, emails, machine names, private paths, team keys
+  or one person's tooling. A check that only one user needs belongs in that user's
+  own `workflows.json`. `tests/run.sh` guards the obvious cases.
+
 - **Never interpolate a filename into a command string.** Filenames from
   `git ls-files` are untrusted — a repo can contain `a"; rm -rf ~; echo ".txt`.
   Read them as data (`while IFS= read -r -d ''`) and quote every use. This was a
@@ -78,5 +88,3 @@ breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in ea
   broadly acceptable.
 - Never put `die`/`exit` in a function called from a command substitution — it
   kills only the subshell and the caller continues with an empty value.
-
-Read `.claude/dean-guidelines.md` before starting work and follow it. Claude Code loads it automatically through `CLAUDE.md`; other agents must open it themselves.

@@ -304,6 +304,149 @@ elif [ "$SKIP_GITHUB" -eq 0 ] && [ "$IS_REPO" = false ]; then
   GH_JSON='{"checked":true,"reachable":true,"exists":false,"reason":"not a git repo"}'
 fi
 
+# --- Standing workflows ---------------------------------------------------
+# A user-level checklist of the things every project should be joined to: an
+# issue tracker, an agent runner, shared instruction files. This plugin ships no
+# checklist of its own. It reads one from the state directory, so what gets
+# checked is the user's choice and nothing about one person's setup lives in
+# this repository. See references/workflows.md.
+#
+# Check kinds, all of which must pass:
+#   files     project-relative paths that must exist
+#   contains  fixed text that must appear in a project file
+#   json      a jq filter over a JSON file that must output true
+# A `json` check whose file is absent reports pass:null, so a check switches
+# itself off on a machine that does not have that system.
+#
+# SECURITY: the project path, name and repo reach jq as --arg values and are
+# never interpolated into a filter or a command. A project-relative path that is
+# absolute or contains ".." is refused.
+WF_FILE="${PROJECT_OPTIMIZER_WORKFLOWS:-${PROJECT_OPTIMIZER_HOME:-${HOME}/.claude/project-optimizer}/workflows.json}"
+WF_JSON='{"configured":false}'
+
+expand_home() {
+  case "$1" in
+    \~/*) printf '%s' "${HOME}/${1#\~/}" ;;
+    *)    printf '%s' "$1" ;;
+  esac
+}
+
+# Succeeds only for a path that stays inside the project.
+safe_rel() {
+  case "$1" in
+    ""|/*|*..*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/null 2>&1; then
+  REPO_SLUG=""
+  if [ -n "$GH_OWNER" ]; then
+    REPO_SLUG="$(printf '%s/%s' "$GH_OWNER" "$GH_REPO" | tr '[:upper:]' '[:lower:]')"
+  fi
+  WF_RESULTS=""
+  while IFS= read -r chk; do
+    [ -n "$chk" ] || continue
+    applies=true
+    if [ "$(printf '%s' "$chk" | jq -r '.appliesTo // "all"')" = "git" ] && [ "$IS_REPO" != true ]; then
+      applies=false
+    fi
+    pass=true; detail=""
+
+    if [ "$applies" = true ]; then
+      # files: every listed path must exist.
+      while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        if ! safe_rel "$rel"; then pass=false; detail="refused path: $rel"; break; fi
+        if [ ! -e "$DIR/$rel" ]; then pass=false; detail="missing: $rel"; break; fi
+      done < <(printf '%s' "$chk" | jq -r '.check.files // [] | .[]' 2>/dev/null)
+
+      # contains: fixed text in one project file.
+      if [ "$pass" = true ]; then
+        c_file="$(printf '%s' "$chk" | jq -r '.check.contains.file // ""')"
+        c_text="$(printf '%s' "$chk" | jq -r '.check.contains.text // ""')"
+        if [ -n "$c_file" ]; then
+          if ! safe_rel "$c_file"; then
+            pass=false; detail="refused path: $c_file"
+          elif [ ! -f "$DIR/$c_file" ]; then
+            pass=false; detail="missing: $c_file"
+          elif ! grep -F -q -- "$c_text" "$DIR/$c_file" 2>/dev/null; then
+            pass=false; detail="$c_file does not contain: $c_text"
+          fi
+        fi
+      fi
+
+      # json: a jq filter over a JSON file, with optional extra files.
+      if [ "$pass" = true ]; then
+        j_file="$(printf '%s' "$chk" | jq -r '.check.json.file // ""')"
+        if [ -n "$j_file" ]; then
+          j_filter="$(printf '%s' "$chk" | jq -r '.check.json.filter // "false"')"
+          j_path="$(expand_home "$j_file")"
+          case "$j_path" in /*) ;; *) j_path="$DIR/$j_path" ;; esac
+          WITH_ARGS=()
+          with_missing=0
+          while IFS=$'\t' read -r w_name w_file; do
+            [ -n "$w_name" ] || continue
+            case "$w_name" in *[!A-Za-z0-9_]*) continue ;; esac
+            w_path="$(expand_home "$w_file")"
+            case "$w_path" in /*) ;; *) w_path="$DIR/$w_path" ;; esac
+            if [ -f "$w_path" ]; then
+              WITH_ARGS+=(--slurpfile "$w_name" "$w_path")
+            else
+              with_missing=1
+            fi
+          done < <(printf '%s' "$chk" | jq -r '.check.json.with // {} | to_entries[] | "\(.key)\t\(.value)"' 2>/dev/null)
+
+          if [ ! -f "$j_path" ] || [ "$with_missing" -eq 1 ]; then
+            pass=null; detail="not available on this machine: $j_file"
+          else
+            # The empty-array expansion below is the form bash 3.2 accepts under set -u.
+            j_out="$(jq -r \
+              --arg path "$DIR" \
+              --arg name "$(basename "$DIR")" \
+              --arg repo "$REPO_SLUG" \
+              --arg remote "$REMOTE" \
+              ${WITH_ARGS[@]+"${WITH_ARGS[@]}"} \
+              "$j_filter" "$j_path" 2>/dev/null | tail -1)" || j_out="error"
+            case "$j_out" in
+              true) ;;
+              false|null) pass=false; detail="not recorded in $j_file" ;;
+              *) pass=false; detail="the filter for this check did not return true or false" ;;
+            esac
+          fi
+        fi
+      fi
+    fi
+
+    res="$(jq -n \
+      --argjson chk "$chk" \
+      --argjson applies "$applies" \
+      --argjson pass "$pass" \
+      --arg detail "$detail" \
+      '{id: ($chk.id // ""),
+        title: ($chk.title // $chk.id // ""),
+        level: (if $chk.level == "optional" then "optional" else "required" end),
+        appliesTo: (if $chk.appliesTo == "git" then "git" else "all" end),
+        applies: $applies,
+        pass: (if $applies then $pass else null end),
+        detail: $detail,
+        fix: ($chk.fix // "")}' 2>/dev/null)" || res=""
+    [ -n "$res" ] && WF_RESULTS="${WF_RESULTS}${res}"$'\n'
+  done < <(jq -c '.checks[]' "$WF_FILE" 2>/dev/null)
+
+  WF_JSON="$(printf '%s' "$WF_RESULTS" | jq -s --arg source "$WF_FILE" '{
+      configured: true,
+      source: $source,
+      checks: .,
+      missingRequired: ([.[] | select(.applies and .pass == false and .level == "required")] | length),
+      missingOptional: ([.[] | select(.applies and .pass == false and .level == "optional")] | length),
+      unavailable:     ([.[] | select(.applies and .pass == null)] | length)
+    }' 2>/dev/null)" || WF_JSON=""
+  [ -n "$WF_JSON" ] || WF_JSON='{"configured":true,"error":"could not evaluate the checklist"}'
+elif [ -f "$WF_FILE" ]; then
+  WF_JSON='{"configured":true,"error":"workflows.json is not valid: expected an object with a checks array"}'
+fi
+
 # --- Emit -----------------------------------------------------------------
 jq -n \
   --arg path "$DIR" \
@@ -342,6 +485,7 @@ jq -n \
   --argjson riskyTracked "$(printf '%s\n' "$RISKY" | lines_to_json)" \
   --argjson largeTracked "$(printf '%s\n' "$LARGE" | lines_to_json)" \
   --argjson github "$GH_JSON" \
+  --argjson workflows "$WF_JSON" \
   '{
     project: {path:$path, name:$name},
     git: {isRepo:$isRepo, remote:$remote, owner:$ghOwner, repo:$ghRepo,
@@ -360,7 +504,8 @@ jq -n \
              largeTracked:$largeTracked,
              contentFiles:$contentFiles, docFiles:$docFiles,
              sourceFiles:$sourceFiles},
-    github: $github
+    github: $github,
+    workflows: $workflows
   }'
 
 exit 0
