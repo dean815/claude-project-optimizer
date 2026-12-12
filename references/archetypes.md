@@ -4,6 +4,10 @@ Reusable profiles that collapse most of the onboarding interview into a single
 confirmation. Match the scan output against the signals below, state the inferred
 archetype, and let the user correct it.
 
+The **Plugins** lines name kinds of tool, never a specific plugin: match them
+against what `claude plugin list --json` shows is installed (see
+`plugin-scoping.md`).
+
 Archetypes are a starting point, not a straitjacket. When a project sits between
 two, say so and take the stricter GitHub posture of the pair.
 
@@ -86,7 +90,7 @@ Two cautions specific to this archetype:
 
 Building Claude Code plugins, skills, agents, or marketplaces.
 
-- **Plugins**: `plugin-dev`, `skill-creator`, `hookify`, `commit-commands`
+- **Plugins**: plugin, skill and hook authoring tools, where installed
 - **MCP**: none needed; plugin development is filesystem work
 - **CLAUDE.md emphasis**: component inventory, the testing loop
   (`claude --plugin-dir .`), and the reload-requires-restart constraint that
@@ -100,7 +104,7 @@ Building Claude Code plugins, skills, agents, or marketplaces.
 
 Model Context Protocol servers exposing tools to Claude and other clients.
 
-- **Plugins**: `mcp-server-dev`, language LSP, `commit-commands`, `code-review`
+- **Plugins**: MCP server authoring tools and a language server, where installed
 - **MCP**: the server under development, pointed at the local build
 - **CLAUDE.md emphasis**: tool inventory with signatures, transport (stdio vs SSE),
   required env vars **named but never valued**, and the local run command
@@ -113,9 +117,9 @@ Model Context Protocol servers exposing tools to Claude and other clients.
 
 Front-end or full-stack web applications.
 
-- **Plugins**: `frontend-design`, `playwright`, language LSP; `figma` only when
-  designs actually live in Figma; `chrome-devtools-mcp` for debugging sessions
-- **MCP**: `supabase` / `vercel` only when the project actually uses them
+- **Plugins**: a language server, front-end design and browser-testing tools; a
+  design-tool integration only when designs actually live there
+- **MCP**: a backend or hosting service only when the project actually uses it
 - **CLAUDE.md emphasis**: dev server command, routing convention, component
   location, styling system, and where **not** to put new components
 - **Layout**: `src/` or `app/`, `public/`, `components/`, `tests/` or `e2e/`
@@ -126,7 +130,7 @@ Front-end or full-stack web applications.
 
 Command-line tools, personal or published.
 
-- **Plugins**: language LSP, `commit-commands`, `code-review`
+- **Plugins**: a language server
 - **MCP**: none typically
 - **CLAUDE.md emphasis**: the command surface, argument conventions, and how to
   run the tool locally without installing it
@@ -137,7 +141,7 @@ Command-line tools, personal or published.
 
 Reusable packages intended for other code to import.
 
-- **Plugins**: language LSP, `code-review`, `commit-commands`
+- **Plugins**: a language server
 - **MCP**: none
 - **CLAUDE.md emphasis**: the public API surface and what is deliberately private,
   backward-compatibility expectations, and the release process
@@ -149,7 +153,7 @@ Reusable packages intended for other code to import.
 
 Notebooks, pipelines, and exploratory analysis.
 
-- **Plugins**: `pyright-lsp`, `data` plugins where connected
+- **Plugins**: a language server; data tooling where a source is connected
 - **MCP**: warehouse or database connectors the project genuinely queries
 - **CLAUDE.md emphasis**: data sources and their location, which notebooks are
   canonical versus exploratory, and any rule against committing data
@@ -161,7 +165,7 @@ Notebooks, pipelines, and exploratory analysis.
 
 Personal glue: scripts, scheduled jobs, webhook handlers, home automation.
 
-- **Plugins**: minimal. Language LSP and `commit-commands`
+- **Plugins**: minimal. A language server at most
 - **MCP**: whichever service the automation targets
 - **CLAUDE.md emphasis**: what triggers it, what breaks if it stops, and where
   credentials live — usually the single most valuable thing to write down, because

@@ -7,6 +7,7 @@
 # Usage:
 #   registry.sh get <path>
 #   registry.sh set <path> <optimized|declined|snoozed> [archetype] [snooze-days]
+#   registry.sh answers <path> <json-object>
 #   registry.sh list
 #   registry.sh remove <path>
 #
@@ -76,7 +77,7 @@ normalize_path() {
 # would itself run inside a command substitution.
 
 CMD="${1:-}"
-[ -z "$CMD" ] && die "usage: registry.sh get|set|list|remove [...]"
+[ -z "$CMD" ] && die "usage: registry.sh get|set|answers|list|remove [...]"
 
 case "$CMD" in
   get)
@@ -126,6 +127,26 @@ case "$CMD" in
     printf 'recorded: %s -> %s\n' "$P" "$STATUS"
     ;;
 
+  answers)
+    # What the user told onboarding about this project: where it mainly lives,
+    # which other surfaces use it, who it is for. Merged into the entry so a
+    # later run, or another machine, starts from these and does not ask again.
+    ensure_registry
+    [ -n "${2:-}" ] || die "path required"
+    P="$(normalize_path "$2")"
+    [ -n "$P" ] || die "could not resolve path: $2"
+    [ -n "${3:-}" ] || die "a JSON object of answers is required"
+    printf '%s' "$3" | jq -e 'type == "object"' >/dev/null 2>&1 \
+      || die "answers must be a JSON object"
+    NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    UPDATED="$(jq --arg p "$P" --arg iso "$NOW_ISO" --argjson a "$3" \
+      '.projects[$p] = ((.projects[$p] // {}) + {updated: $iso}
+         + {answers: (((.projects[$p] // {}).answers // {}) + $a)})' \
+      "$REGISTRY")" || die "failed to update registry"
+    write_registry "$UPDATED"
+    printf 'recorded answers: %s\n' "$P"
+    ;;
+
   list)
     ensure_registry
     jq -r '.projects | to_entries[]
@@ -145,6 +166,6 @@ case "$CMD" in
     ;;
 
   *)
-    die "unknown command: $CMD (expected get|set|list|remove)"
+    die "unknown command: $CMD (expected get|set|answers|list|remove)"
     ;;
 esac

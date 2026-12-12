@@ -56,6 +56,19 @@ true:
 When `workflows.configured` is false there is no checklist; skip this part without
 comment. When the block carries an `error`, report the error once.
 
+### Surfaces
+
+The scan's `surfaces.cloud` block says what a cloud session of this project would
+be missing (see `references/surfaces.md`). Whether that matters depends on the
+user, so read the record first: `answers.surfaces` from `registry.sh get`.
+
+- Cloud is among the recorded surfaces — `hasRemote: false`, `unpushedCommits`
+  above 0, or shared config in `notCommitted` is a **Gap**
+- Nothing recorded — report those three once as **Polish**, saying they matter only
+  if the project is used from the cloud
+- Never list `userOnlyMcpServers` or `userOnlyPlugins` as findings. They describe
+  the user's machine, not a fault in the project
+
 ### Drift versus gap
 
 Look up the registry entry and compare against it:
@@ -160,6 +173,8 @@ Shared with the `onboard` skill:
 - **`${CLAUDE_PLUGIN_ROOT}/references/github-checklist.md`** — What "properly
   configured" means for each GitHub category
 - **`${CLAUDE_PLUGIN_ROOT}/references/layout-checks.md`** — Directory organization checks
+- **`${CLAUDE_PLUGIN_ROOT}/references/surfaces.md`** — What each surface can see and
+  what the scan reports about cloud readiness
 - **`${CLAUDE_PLUGIN_ROOT}/references/workflows.md`** — The user's standing-workflow
   checklist and what the scan reports for it
 

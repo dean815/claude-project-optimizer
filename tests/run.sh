@@ -23,6 +23,14 @@ trap 'rm -rf "$TMP" "$HOOK_TMP"' EXIT
 # which it did until this was added.
 export PROJECT_OPTIMIZER_HOME="$TMP/state"
 mkdir -p "$PROJECT_OPTIMIZER_HOME"
+# The scan reads the names of the user's own MCP servers and plugins. Point it
+# at files that do not exist, so results never depend on the machine running
+# the suite. Individual tests override these with fixtures.
+export PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/no-claude.json"
+export PROJECT_OPTIMIZER_USER_SETTINGS="$TMP/no-settings.json"
+# A suite started from inside a cloud or Remote Control session must not
+# inherit that session's markers.
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_BRIDGE_SESSION_ID
 
 PASS=0; FAIL=0
 ok()  { printf '  ok    %s\n' "$1"; PASS=$((PASS + 1)); }
@@ -165,10 +173,19 @@ for src in startup resume; do
   OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"$src\"}" | bash "$ROOT/scripts/session-start.sh")"
   assert "$([ -n "$OUT" ] && echo true || echo false)" "hook fires on '$src'"
 done
-for src in compact clear; do
+# A fork (/branch, --fork-session, a conversation moved to the background) is
+# not a new session in the directory either. It was offered until 0.5.0.
+for src in compact clear fork; do
   OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"$src\"}" | bash "$ROOT/scripts/session-start.sh")"
   assert "$([ -z "$OUT" ] && echo true || echo false)" "hook is silent on '$src'"
 done
+
+# A cloud session discards its home directory, so nothing recorded there
+# survives and the offer would return on every session.
+OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"startup\"}" | CLAUDE_CODE_REMOTE=true bash "$ROOT/scripts/session-start.sh")"
+assert "$([ -z "$OUT" ] && echo true || echo false)" "hook is silent in a cloud session"
+OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"startup\"}" | CLAUDE_CODE_REMOTE=false bash "$ROOT/scripts/session-start.sh")"
+assert "$([ -n "$OUT" ] && echo true || echo false)" "hook still fires when CLAUDE_CODE_REMOTE is not 'true'"
 
 # Noise directories must never be offered.
 for d in "$HOME" "$HOME/Downloads" /tmp /private/tmp "$HOME/.claude"; do
@@ -432,6 +449,88 @@ assert "$(is "$(wfpass "$EX" instruction-files)" true)" "the shipped example's i
 
 # --------------------------------------------------------------------------
 echo
+echo "[instruction files]"
+# CLAUDE.md is often a one-line import. Judged by its own size, a documented
+# project read as empty (this repository's own CLAUDE.md is 11 bytes).
+IF="$TMP/instr"
+mkdir -p "$IF/.claude/rules" "$IF/.claude/skills/demo"
+( cd "$IF" && git init -q . && git config user.email test@example.com && git config user.name test )
+printf '@AGENTS.md\n' > "$IF/CLAUDE.md"
+head -c 3000 /dev/zero | tr '\0' 'x' > "$IF/AGENTS.md"
+printf 'rule\n' > "$IF/.claude/rules/style.md"
+printf 'skill\n' > "$IF/.claude/skills/demo/SKILL.md"
+printf '{}\n' > "$IF/.claude/settings.local.json"
+ISCAN="$(bash "$ROOT/scripts/scan-project.sh" "$IF" --no-github 2>/dev/null)"
+jqt() { printf '%s' "$1" | jq -e "$2" >/dev/null 2>&1 && echo true || echo false; }
+assert "$(jqt "$ISCAN" '.claude.claudeMdImports == ["AGENTS.md"]')" "an @import in CLAUDE.md is reported"
+assert "$(jqt "$ISCAN" '.claude.instructionBytes > 3000 and .claude.claudeMdBytes < 20')" \
+  "instructionBytes counts the imported file, not just CLAUDE.md"
+assert "$(jqt "$ISCAN" '.claude.hasAgentsMd and .claude.rules == 1 and .claude.projectSkills == 1 and .claude.hasLocalSettings')" \
+  "AGENTS.md, rules, project skills and local settings are reported"
+# An import path is text from the repository. It must not be followed outside it.
+printf 'secret-outside\n' > "$TMP/outside.md"
+printf '@../outside.md\n@/etc/hosts\n@~/.ssh/config\n' > "$IF/CLAUDE.md"
+ISCAN="$(bash "$ROOT/scripts/scan-project.sh" "$IF" --no-github 2>/dev/null)"
+assert "$(jqt "$ISCAN" '.claude.claudeMdImports == []')" "an import that leaves the project is refused"
+# AGENTS.md alone still documents the project.
+rm -f "$IF/CLAUDE.md"
+ISCAN="$(bash "$ROOT/scripts/scan-project.sh" "$IF" --no-github 2>/dev/null)"
+assert "$(jqt "$ISCAN" '.claude.instructionBytes == 3000')" "a standalone AGENTS.md counts as instructions"
+
+# --------------------------------------------------------------------------
+echo
+echo "[surfaces]"
+# A cloud session gets a fresh clone and nothing from the home directory. The
+# scan says what such a session would be missing.
+SF="$TMP/surf"
+mkdir -p "$SF/.claude"
+( cd "$SF" && git init -q . && git config user.email test@example.com && git config user.name test \
+  && printf 'x\n' > CLAUDE.md && git add CLAUDE.md && git commit -qm one )
+printf '{"mcpServers":{"shared":{"command":"x"}}}\n' > "$SF/.mcp.json"
+printf '{"enabledPlugins":{"kept@m":true}}\n' > "$SF/.claude/settings.json"
+printf '{"mcpServers":{"mine":{"command":"x","env":{"TOKEN":"sk-do-not-leak"}},"shared":{"command":"x"}},"projects":{"%s":{"mcpServers":{"local-one":{"command":"y"}}}}}\n' \
+  "$(cd "$SF" && pwd)" > "$TMP/claude.json"
+printf '{"enabledPlugins":{"kept@m":true,"only-mine@m":true,"off@m":false}}\n' > "$TMP/user-settings.json"
+SSCAN="$(PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/claude.json" PROJECT_OPTIMIZER_USER_SETTINGS="$TMP/user-settings.json" \
+  bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.hasRemote == false and .surfaces.cloud.unpushedCommits == 1')" \
+  "no remote and unpushed commits are reported"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.notCommitted == [".mcp.json", ".claude/settings.json"]')" \
+  "Claude config that is not in git is listed, committed config is not"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyMcpServers == ["local-one", "mine"]')" \
+  "user and folder-scoped MCP servers are listed, minus those the project declares"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyPlugins == ["only-mine@m"]')" \
+  "plugins on for the user and not enabled by the project are listed"
+assert "$(printf '%s' "$SSCAN" | grep -q 'sk-do-not-leak' && echo false || echo true)" \
+  "no value from the user's config reaches the scan output, only names"
+assert "$(jqt "$SSCAN" '.surfaces.current.cloud == false')" "an ordinary run is not reported as cloud"
+SSCAN="$(CLAUDE_CODE_REMOTE=true bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
+assert "$(jqt "$SSCAN" '.surfaces.current.cloud == true and .surfaces.cloud.userOnlyMcpServers == []')" \
+  "a cloud run is reported, and absent user config yields empty lists"
+# A broken user config must not break the scan.
+printf 'not json' > "$TMP/broken.json"
+SSCAN="$(PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/broken.json" PROJECT_OPTIMIZER_USER_SETTINGS="$TMP/broken.json" \
+  bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyMcpServers == [] and .surfaces.cloud.userOnlyPlugins == [] and (.project.path | length) > 0')" \
+  "an unreadable user config yields empty lists and the scan completes"
+
+# Interview answers are kept with the project's record.
+AP="$TMP/answers-proj"; mkdir -p "$AP"
+bash "$ROOT/scripts/registry.sh" answers "$AP" '{"primaryLocation":"this-machine","surfaces":["cloud"]}' >/dev/null
+bash "$ROOT/scripts/registry.sh" answers "$AP" '{"audience":"personal"}' >/dev/null
+bash "$ROOT/scripts/registry.sh" set "$AP" optimized cli-tool >/dev/null
+AG="$(bash "$ROOT/scripts/registry.sh" get "$AP")"
+assert "$(jqt "$AG" '.answers.primaryLocation == "this-machine" and .answers.audience == "personal" and .status == "optimized"')" \
+  "answers merge across calls and survive recording a status"
+bash "$ROOT/scripts/registry.sh" answers "$AP" 'not-json' >/dev/null 2>&1
+assert "$([ $? -ne 0 ] && echo true || echo false)" "answers that are not a JSON object are refused"
+mkdir -p "$HOOK_TMP/answers-only"
+bash "$ROOT/scripts/registry.sh" answers "$HOOK_TMP/answers-only" '{"audience":"personal"}' >/dev/null
+OUT="$(echo "{\"cwd\":\"$HOOK_TMP/answers-only\",\"source\":\"startup\"}" | bash "$ROOT/scripts/session-start.sh")"
+assert "$([ -n "$OUT" ] && echo true || echo false)" "answers alone do not silence the offer"
+
+# --------------------------------------------------------------------------
+echo
 echo "[public repo hygiene]"
 # This repository is public and has to work for anyone who installs it. These
 # catch the obvious ways one person's details get back in.
@@ -447,6 +546,14 @@ done
 HOMEPATHS="$(grep -rn -E '/(Users|home)/[A-Za-z0-9_-]+/' "$ROOT/skills" "$ROOT/references" "$ROOT/scripts" "$ROOT/hooks" 2>/dev/null \
   | grep -v -E '/(Users|home)/you/' || true)"
 assert "$([ -z "$HOMEPATHS" ] && echo true || echo false)" "no private home path in skills, references, scripts or hooks"
+# One person's tooling must not come back: no tracker is named in a script, and
+# no reference file lists plugins to switch on or off.
+assert "$(grep -rqi 'linear' "$ROOT/scripts" "$ROOT/hooks" && echo false || echo true)" \
+  "no script names a specific issue tracker"
+assert "$([ ! -e "$ROOT/references/plugin-matrix.md" ] && echo true || echo false)" \
+  "the list of named plugins is gone"
+DEAD="$(grep -rn 'plugin-matrix' "$ROOT/skills" "$ROOT/references" "$ROOT/README.md" 2>/dev/null || true)"
+assert "$([ -z "$DEAD" ] && echo true || echo false)" "nothing still points at plugin-matrix.md"
 VERS="$(jq -r '.version' "$ROOT/.claude-plugin/plugin.json") $(jq -r '.metadata.version' "$ROOT/.claude-plugin/marketplace.json") $(jq -r '.plugins[0].version' "$ROOT/.claude-plugin/marketplace.json")"
 assert "$(printf '%s' "$VERS" | awk '{print ($1 == $2 && $2 == $3) ? "true" : "false"}')" \
   "the version is the same in plugin.json and both places in marketplace.json ($VERS)"

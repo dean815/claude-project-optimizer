@@ -124,6 +124,7 @@ switches each check off wherever that system is not installed.
       "applies": true,
       "pass": false,
       "detail": "missing: AGENTS.md",
+      "reads": null,
       "fix": "Make AGENTS.md the source of truth and import it from CLAUDE.md."
     }
   ],
@@ -138,6 +139,10 @@ switches each check off wherever that system is not installed.
 | `true` | The project meets this check |
 | `false` | It does not. `detail` says what was missing |
 | `null` | The check does not apply here, or the system it reads is not on this machine |
+
+`reads` is the file a `json` check consults when that file is outside the project,
+and `null` otherwise. A passing check with a `reads` value means the project is
+registered in that system, which is how `archive` knows what to deregister.
 
 Without a checklist the block is `{"configured": false}`. A checklist that is not
 valid JSON, or has no `checks` array, gives `{"configured": true, "error": "..."}`

@@ -200,13 +200,10 @@ PO_REG="${PROJECT_OPTIMIZER_HOME:-${HOME}/.claude/project-optimizer}/registry.js
 PO_STATUS="none"
 [ -f "$PO_REG" ] && PO_STATUS="$(jq -r --arg p "$DIR" '.projects[$p].status // "none"' "$PO_REG" 2>/dev/null || echo none)"
 
-LINEAR_REG="${HOME}/.claude/linear-sync/registry.json"
-LINEAR_JSON='{"status":"none"}'
-if [ -f "$LINEAR_REG" ]; then
-  LINEAR_JSON="$(jq -c --arg p "$DIR" \
-    '(.projects[$p] // {status:"none"}) | {status:(.status // "none"), name, linearProjectUrl}' \
-    "$LINEAR_REG" 2>/dev/null || echo '{"status":"none"}')"
-fi
+# Other systems this project is registered in (an issue tracker, an agent
+# runner) are the user's own and unknown to this script. The scan reports them
+# from the user's standing-workflow checklist: a passing check with a `reads`
+# value names the outside file that holds the registration.
 
 # --- GitHub -----------------------------------------------------------------
 GH_JSON='{"checked":false,"reason":"skipped"}'
@@ -242,7 +239,6 @@ jq -n \
   --argjson history "$HISTORY_JSON" \
   --argjson historyTotalKB "${HIST_TOTAL_KB:-0}" \
   --arg poStatus "$PO_STATUS" \
-  --argjson linear "$LINEAR_JSON" \
   --argjson github "$GH_JSON" \
   '{
     project: {path:$path, name:$name},
@@ -253,7 +249,7 @@ jq -n \
           unmergedBranches:$unmergedBranches, worktrees:$worktrees},
     untrackedSensitive: $untrackedSensitive,
     history: {dirs:$history, totalKB:$historyTotalKB, count:($history|length)},
-    registries: {projectOptimizer:$poStatus, linear:$linear},
+    registries: {projectOptimizer:$poStatus},
     github: $github,
     blockers: [
       (if $isRepo and $uncommitted > 0 then "uncommitted changes (\($uncommitted) files)" else empty end),

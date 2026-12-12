@@ -26,11 +26,18 @@ if [ -n "$STDIN_JSON" ] && command -v jq >/dev/null 2>&1; then
 fi
 [ -z "$PROJECT_DIR" ] && PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 
-# SessionStart also fires on compaction and /clear. Re-injecting the offer then
-# would interrupt work in progress — exactly what this hook promises not to do.
+# SessionStart also fires on compaction, /clear, and when a session is forked
+# (/branch, --fork-session, moving a conversation to the background). None of
+# those is a new session in this directory. Re-injecting the offer then would
+# interrupt work in progress — exactly what this hook promises not to do.
 case "$SOURCE" in
-  compact|clear) exit 0 ;;
+  compact|clear|fork) exit 0 ;;
 esac
+
+# A cloud session starts from a fresh clone and its home directory is discarded
+# when it ends, so nothing the skills record would survive: the offer would
+# return on every cloud session. Onboarding belongs on a machine that keeps state.
+[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && exit 0
 
 PROJECT_DIR="${PROJECT_DIR%/}"
 [ -z "$PROJECT_DIR" ] && exit 0

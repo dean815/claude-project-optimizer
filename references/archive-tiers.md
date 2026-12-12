@@ -11,7 +11,7 @@ working directory alone orphans the other five.
 | Conversation history | `~/.claude/projects/<encoded>/` | **No. Nothing else holds a copy** |
 | Git worktrees | `<project>/.claude/worktrees/`, `.git/worktrees` | Only if pushed |
 | GitHub repo | remote | Deletion is permanent; archiving is not |
-| Linear | project, label, `~/.claude/linear-sync/registry.json` | Issue history lost on delete |
+| Outside systems | an issue tracker, an agent runner: whatever the user's checklist joins the project to | Issue history is lost on delete |
 | project-optimizer | `~/.claude/project-optimizer/registry.json` | Trivially rebuilt |
 
 Conversation history is the asymmetric one. Code is usually reproducible or
@@ -54,7 +54,7 @@ For `context-workspace`: documents, research, specs. No source.
 | History | Move alongside |
 | Worktrees | Remove properly, then prune |
 | GitHub | `gh repo archive` — never delete |
-| Linear | Set project state to completed; keep the label |
+| Outside systems | Close or complete, never delete; keep labels |
 | Registries | Deregister |
 
 ### `dormant` — finished, but others may use it
@@ -128,14 +128,18 @@ permanent and breaks existing clones' remotes.
 Check open issues and PRs first. Archiving a repo with open issues silently
 abandons other people's reports.
 
-### Linear
+### Outside systems
 
-Set the project's state to completed rather than deleting it — deletion discards
-the issue history, which is usually the reason the project was tracked. Keep the
-issue label; it stays attached to closed issues.
+Which systems a project is registered in is the user's own setup. The scan's
+`workflows` block names them: a check with `pass: true` and a `reads` value means
+the project is recorded in that file.
 
-Remove the `~/.claude/linear-sync/registry.json` entry only if the directory is
-going away entirely. A moved project keeps its Linear link.
+In an issue tracker, set the project to completed rather than deleting it.
+Deletion discards the issue history, which is usually the reason the project was
+tracked. Keep labels; they stay attached to closed issues.
+
+Remove a registration only if the directory is going away entirely. A moved
+project keeps its links.
 
 ### Untracked credential files
 

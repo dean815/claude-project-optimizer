@@ -23,7 +23,7 @@ SessionStart hook  ──▶  registry lookup  ──▶  unknown directory?
                         /onboard                  /skip              ignored
                              │                (declined/snoozed)   (nothing happens)
                              ▼
-                   scan ─▶ classify ─▶ interview gaps ─▶ plan ─▶ approve ─▶ apply
+                   scan ─▶ classify ─▶ interview ─▶ plan ─▶ approve ─▶ apply
 ```
 
 The hook is strictly read-only: it never creates, modifies, or deletes anything.
@@ -42,13 +42,14 @@ Only the skills write, and only after approval.
 | `skills/audit/` | Read-only gap report; batch mode ranks many projects |
 | `skills/archive/` | Retire a project without orphaning its state |
 | `skills/skip/` | Records a directory as declined or snoozed |
-| `references/` | Archetypes, plugin matrix, CLAUDE.md template, GitHub checklist, layout checks, standing-workflow checklist format — shared by `onboard` and `audit` |
+| `references/` | Archetypes, plugin scoping, CLAUDE.md template, GitHub checklist, layout checks, standing-workflow checklist format — shared by `onboard` and `audit` |
 
 ## Usage
 
 ```bash
 /project-optimizer:onboard                    # onboard the current directory
 /project-optimizer:onboard --area github      # only the GitHub checks
+/project-optimizer:onboard --area surfaces    # only the cloud and multi-machine checks
 /project-optimizer:audit                      # read-only gap report
 /project-optimizer:audit --batch ~/claude     # rank every project under a root
 /project-optimizer:archive                    # inventory, plan, then ask
@@ -69,11 +70,14 @@ bash scripts/registry.sh remove ~/some/project         # make the offer return
 ## What it covers
 
 **Plugins and MCP servers** — writes a project-scoped `.claude/settings.json`
-enabling what the project needs and disabling what it does not. Your global setup
+enabling what the project needs and disabling what it does not, judged from what
+`claude plugin list` shows is installed. The plugin ships no list of plugin names. Your global setup
 is never modified. MCP scoping matters more than plugin scoping: an MCP server
 contributes full tool schemas to context, a plugin contributes a short description.
 
-**CLAUDE.md** — creates one where missing, using a template built around a single
+**Instruction files** — reads `CLAUDE.md`, `AGENTS.md`, the files they import and
+`.claude/rules/` as one set, so a `CLAUDE.md` that only imports another file is not
+mistaken for an empty one. Creates one where missing, using a template built around a single
 test: would Claude get this wrong otherwise? Where a `CLAUDE.md` already exists, it
 delegates to the `claude-md-management` plugin's `claude-md-improver` rather than
 rewriting.
@@ -86,6 +90,13 @@ never deletes.
 hygiene files (`.gitignore`, no tracked secrets), collaboration config (branch
 protection, PR and issue templates, CODEOWNERS), and automation (CI, Dependabot,
 secret scanning).
+
+**Surfaces** — a project is rarely used from one place. Onboarding asks where it
+mainly lives and where else it runs: a second machine, cloud sessions, scheduled
+runs, an agent runner. A cloud session gets only what is committed and pushed, so
+the scan reports what one would be missing: no remote, unpushed commits, Claude
+config that is not in git, and MCP servers and plugins that exist only in your own
+setup. See [references/surfaces.md](references/surfaces.md).
 
 **Standing workflows** — your own checklist of what every project should be joined
 to: an issue tracker, an agent runner, a shared instruction file. The plugin ships
@@ -102,7 +113,8 @@ the history.
 
 **Archiving** — the reverse direction. A project holds state in six places:
 working directory, conversation history (`~/.claude/projects/`, which nothing
-else copies), git worktrees, the GitHub repo, Linear, and this plugin's registry.
+else copies), git worktrees, the GitHub repo, any outside system your checklist
+joins it to, and this plugin's registry.
 Deleting the directory orphans the other five. `archive` inventories all of them,
 reports what would be lost — unpushed commits, stashes, local-only branches,
 worktrees with unsaved work, untracked credential files — and works in an order
@@ -119,8 +131,13 @@ new project. It stays silent only for:
 
 - The home directory itself, `~/Downloads`, `~/Desktop`, `~/.Trash`, `~/.claude`
 - `/tmp`, `/private/tmp`, and system temp paths
-- Git worktrees, `node_modules`, `vendor`, `.venv`
+- `node_modules`, `vendor`, `.venv`
+- Session starts that are not a new session: compaction, `/clear`, a fork
+- Cloud sessions, where nothing recorded would survive
 - Any directory already recorded as `optimized`, `declined`, or actively `snoozed`
+
+A git worktree is treated as its parent project: the offer names the parent, and
+recording the parent silences every worktree of it.
 
 The offer is one line and always asks before doing anything. Ignoring it costs
 nothing — the session continues normally.
@@ -143,6 +160,10 @@ nothing — the session continues normally.
 }
 ```
 
+An entry can also hold `answers`: what you told onboarding about the project
+(primary location, other surfaces, audience). A later run starts from those and
+does not ask again.
+
 Statuses: `optimized` (done), `declined` (never ask again), `snoozed` (ask again
 after `snoozeUntil`). Writes are atomic, and an unparseable registry is backed up
 and rebuilt rather than causing failures.
@@ -164,7 +185,7 @@ Your standing-workflow checklist, if you write one, lives in the same directory 
   and removing them from history is the user's decision
 - Credentials are never written into any file, including `.mcp.json` and examples
 - Archiving never deletes a GitHub repo (`gh repo archive` only), never deletes a
-  Linear project, never `rm -rf`s a worktree, and never removes an original
+  project in an issue tracker, never `rm -rf`s a worktree, and never removes an original
   before verifying the copy
 
 ## Requirements
@@ -174,6 +195,10 @@ Your standing-workflow checklist, if you write one, lives in the same directory 
 - `gh`, authenticated — optional; GitHub checks are reported as skipped without it
 
 ## Installation
+
+```
+/plugin install project-optimizer --marketplace dean815/claude-project-optimizer
+```
 
 Local testing:
 

@@ -1,15 +1,16 @@
 ---
 name: onboard
 description: This skill should be used when the user asks to "onboard this project", "onboard this repo", "optimize this project", "set up this project for Claude", "run project onboarding", "get this repo properly configured", or accepts the first-session onboarding offer emitted by the project-optimizer SessionStart hook. Scans the project, interviews only about what cannot be detected, then proposes a plan covering plugin/MCP scoping, CLAUDE.md, directory organization, GitHub configuration, and the user's own checklist of standing workflows. Use the audit skill instead when the user only wants a report and no changes.
-argument-hint: "[path] [--area plugins|claude-md|layout|github] [--plan-only]"
+argument-hint: "[path] [--area plugins|claude-md|layout|github|surfaces] [--plan-only]"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, AskUserQuestion, Skill
 ---
 
 # Project Onboarding
 
-Bring a project directory to a well-configured baseline across five areas: which
-plugins and MCP servers load, CLAUDE.md quality, directory organization, GitHub
-configuration, and the user's own standing workflows.
+Bring a project directory to a well-configured baseline across six areas: which
+plugins and MCP servers load, instruction-file quality, directory organization,
+GitHub configuration, every surface the project is used from, and the user's own
+standing workflows.
 
 **The governing rule: propose a complete plan, change nothing until the user
 approves it.** No file is written, no `gh` mutation is issued, and no registry
@@ -30,8 +31,7 @@ silences nothing for the project.
 Planning first is the default and is not optional — the governing rule above is
 the whole posture, and there is no flag that skips to acting.
 
-- `--area <name>` — run only that area's checks, skipping the rest of the
-  interview and the archetype-confirmation question
+- `--area <name>` — run only that area's checks and ask only that area's questions
 - `--plan-only` — present the plan and stop without asking. For comparing
   several projects before deciding
 
@@ -91,42 +91,120 @@ and many of those are not projects at all:
 | `experiment` | Few commits, no README, no remote, scratch-shaped name | Smallest useful change set, or `skip` with a snooze. |
 
 In each case say plainly why the full workflow does not apply. Do not assemble a
-four-area plan whose items are mostly "not applicable" — that wastes the user's
+six-area plan whose items are mostly "not applicable" — that wastes the user's
 review attention and makes the tool feel indiscriminate.
 
 Note that **absence of git is not itself a signal** of any of these. A directory
 with `docker-compose.yml` and a few shell scripts is infrastructure that simply
 was never initialized; classify it normally and propose `git init`.
 
-### 3. Interview only the gaps
+### 3. Interview
 
-Ask **only what the scan cannot determine**. Use `AskUserQuestion`, and keep it to
-one round of at most four questions.
+Onboarding runs once per project, so cover every base. **There is no limit on
+the number of questions.** The limit is on what may be asked: only what the scan
+and the existing record cannot answer.
 
-Questions worth asking (select only those still open):
+First read the existing record:
 
-- **Audience and lifespan** — throwaway experiment, personal tool, or something
-  others will use? This drives GitHub rigor and CLAUDE.md depth more than any
-  other answer.
-- **Visibility** — will this become a public repo? Determines whether license,
-  topics, README quality, and secret scanning matter.
-- **Archetype confirmation** — only when signals conflict.
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" get "<absolute-path>"
+```
 
-Questions never worth asking: the language, package manager, test runner, whether
-a CLAUDE.md exists, or whether there is a git remote. The scan knows all of these.
+Anything under `answers` was given before, possibly on another machine. Show it
+as the default and ask for one confirmation. Do not ask those questions again.
+
+Use `AskUserQuestion`, up to four questions per round, in as many rounds as it
+takes. Ask in this order, and skip any the scan or the record already settles:
+
+**Where it lives** (see `${CLAUDE_PLUGIN_ROOT}/references/surfaces.md`)
+
+1. **Primary location** — where this project mainly lives and gets worked on:
+   this machine, another machine, cloud sessions, or several equally. Name this
+   machine using `surfaces.current.host`.
+2. **Other surfaces** — everywhere else it is used: a second machine, cloud
+   sessions, scheduled or headless runs, an agent runner that picks up issues.
+   Allow several answers.
+3. **What the cloud needs** — only when cloud is among the answers. Which of the
+   `surfaces.cloud.userOnlyMcpServers` and `userOnlyPlugins` this project depends
+   on. Most are irrelevant; let the user pick.
+
+**Who it is for**
+
+4. **Audience and lifespan** — throwaway experiment, personal tool, or something
+   others will use. Drives GitHub rigor and how deep the instructions go.
+5. **Visibility** — stays private, or will be public. Decides whether license,
+   topics, README quality and secret scanning matter. Skip when the repo is
+   already public.
+
+**How it is set up**
+
+6. **Shared or personal config** — should Claude settings for this project be
+   committed, so collaborators, other machines and cloud sessions get them, or
+   kept in local files only. Skip for a private single-surface project: local.
+7. **Credentials** — which environment variables or secrets the project needs,
+   and where they are kept. Names only. Never ask for, repeat or write a value.
+8. **Off limits** — files or areas Claude must leave alone, and why.
+9. **Each optional standing-workflow check** that applies and has not passed. One
+   question per check, using the check's `title`.
+10. **Archetype** — only when the scan's signals conflict.
+
+Never worth asking: the language, package manager, test runner, whether
+instruction files exist, whether there is a remote. The scan knows all of these.
+
+With `--area`, ask only the questions that area needs.
+
+Record the answers as soon as the interview ends, before building the plan, so a
+plan the user walks away from does not cost them the interview:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" answers "<absolute-path>" '<json>'
+```
+
+Use these keys so every run and every machine reads them the same way:
+
+| Key | Values |
+|---|---|
+| `primaryLocation` | `this-machine`, `other-machine`, `cloud`, `several` |
+| `primaryHost` | The machine's name, when the primary location is a machine |
+| `surfaces` | Any of `second-machine`, `cloud`, `scheduled`, `agent-runner` |
+| `audience` | `experiment`, `personal`, `shared`, `public` |
+| `visibility` | `private`, `public` |
+| `config` | `shared`, `personal` |
+| `envVars` | Variable names. Never values |
+| `offLimits` | Paths |
+| `cloudNeeds` | The MCP servers and plugins picked in question 3 |
+| `waived` | Ids of optional checks the user declined |
+
+Answers are not an onboarding result. Recording them does not silence the offer;
+only `set` does that, in step 7.
 
 ### 4. Build the plan
 
-Compose proposed changes across the five areas. Consult the references rather than
+Compose proposed changes across the six areas. Consult the references rather than
 improvising:
 
 | Area | Reference (under `${CLAUDE_PLUGIN_ROOT}/references/`) | Produces |
 |---|---|---|
-| Plugins and MCP | `plugin-matrix.md` | `.claude/settings.json`, `.mcp.json` |
+| Plugins and MCP | `plugin-scoping.md` | `.claude/settings.json`, `.mcp.json` |
 | CLAUDE.md | `claude-md-template.md` | `CLAUDE.md` |
 | Layout | `layout-checks.md` | Moves, additions, `.gitignore` edits |
 | GitHub | `github-checklist.md` | `gh` commands, `.github/` files |
+| Surfaces | `surfaces.md` | Commits of shared config, `.mcp.json` entries, a list of what to add to the cloud environment |
 | Standing workflows | `workflows.md` | whatever each failing check's `fix` describes |
+
+**Build for every surface the user named.** The answers from step 3 change the plan:
+
+- `config: shared`, or any surface beyond this machine — write to
+  `.claude/settings.json` and `.mcp.json` and propose committing them. Otherwise
+  write to `.claude/settings.local.json` and leave the repository untouched.
+- `cloud` among the surfaces — add the cloud-ready items from `surfaces.md`, using
+  `surfaces.cloud` from the scan and the `cloudNeeds` answer.
+- `scheduled` among the surfaces — nothing to change in the project. Say that this
+  folder is now recorded, so unattended runs here will not be asked.
+- `primaryLocation: other-machine` — keep per-machine items (local settings, a
+  standing-workflow check whose system is on that machine) out of this plan and
+  list them as "do on the primary machine".
+- `offLimits` and `envVars` — write them into the instruction file, names only.
 
 **Standing workflows come from the user, not from this plugin.** The scan's
 `workflows` block holds the user's own checklist, evaluated for this project. Read
@@ -150,10 +228,15 @@ and agent suggestions. When neither is installed, work from the references and d
 not mention the delegation.
 
 **Measure before scoping plugins.** `claude plugin list --json` shows what is
-enabled for this project and from which scope, `claude plugin details <name>` gives
-a plugin's cost in every session, and `/doctor` lists extensions that are enabled
-and unused. Base toggles on those. `plugin-matrix.md` is a fallback for a machine
-where they cannot be run.
+enabled for this project and from which scope, and `claude plugin details <name>`
+gives a plugin's cost in every session. Base every toggle on those, following
+`plugin-scoping.md`. This plugin names no plugins of its own. When the commands
+cannot be run, propose no plugin changes and say so.
+
+**Judge the instruction files as a set.** `claude.instructionBytes` is the size of
+`CLAUDE.md` plus the files it imports plus a standalone `AGENTS.md`. A `CLAUDE.md`
+that is one `@AGENTS.md` line is a complete setup, not an empty file. Count
+`claude.rules` (files under `.claude/rules/`) as instructions too.
 
 ### 5. Present the plan
 
@@ -186,7 +269,8 @@ project in a coherent state:
 2. Claude configuration (`.claude/settings.json`, `.mcp.json`)
 3. Layout moves
 4. GitHub remote changes
-5. Standing-workflow items, each as its check's `fix` describes
+5. Surface items that push or commit, each only with the approval it was given
+6. Standing-workflow items, each as its check's `fix` describes
 
 Workflow items go last because several of them register the project with something
 outside it. That ordering means a failure never leaves a project registered
@@ -238,14 +322,16 @@ follow-up worth doing later.
 
 - **`${CLAUDE_PLUGIN_ROOT}/references/archetypes.md`** — Project profiles with
   per-archetype plugin sets, layout expectations, and GitHub rigor levels
-- **`${CLAUDE_PLUGIN_ROOT}/references/plugin-matrix.md`** — Which plugins and MCP
-  servers matter for which project types, and how to write project-scoped settings
+- **`${CLAUDE_PLUGIN_ROOT}/references/plugin-scoping.md`** — How to judge installed
+  plugins and MCP servers for a project, and how to write project-scoped settings
 - **`${CLAUDE_PLUGIN_ROOT}/references/claude-md-template.md`** — CLAUDE.md
   structure, what belongs in it, and what to leave out
 - **`${CLAUDE_PLUGIN_ROOT}/references/github-checklist.md`** — The four GitHub
   categories with exact `gh` commands
 - **`${CLAUDE_PLUGIN_ROOT}/references/layout-checks.md`** — Concrete directory
   organization checks and what to propose for each finding
+- **`${CLAUDE_PLUGIN_ROOT}/references/surfaces.md`** — What each surface can see,
+  what the scan reports about cloud readiness, and how to close the gaps
 - **`${CLAUDE_PLUGIN_ROOT}/references/workflows.md`** — The user's standing-workflow
   checklist: its format, what the scan reports, and how to act on it
 

@@ -1,6 +1,6 @@
 ---
 name: archive
-description: This skill should be used when the user asks to "archive this project", "retire this project", "I'm done with this project", "clean up this directory", "shut down this repo", "wind down this project", or asks how to safely stop working on a project. Inventories every store holding state for it — working directory, conversation history, worktrees, GitHub, Linear, and the optimizer registry — reports what would be lost, and archives it in a safe order. Always produces a plan first and asks before changing anything. The counterpart to the onboard skill.
+description: This skill should be used when the user asks to "archive this project", "retire this project", "I'm done with this project", "clean up this directory", "shut down this repo", "wind down this project", or asks how to safely stop working on a project. Inventories every store holding state for it — working directory, conversation history, worktrees, GitHub, any tracker or runner the project is registered in, and the optimizer registry — reports what would be lost, and archives it in a safe order. Always produces a plan first and asks before changing anything. The counterpart to the onboard skill.
 argument-hint: "[path] [--tier delete|cold|full|dormant] [--plan-only]"
 allowed-tools: Read, Write, Bash, Glob, Grep, AskUserQuestion, Skill
 ---
@@ -130,7 +130,7 @@ vacuous rather than listing them as satisfied.
 Group by store, marked with what each action costs:
 
 - **Move** — reversible
-- **Remote** — affects GitHub or Linear
+- **Remote** — affects GitHub or another outside system
 - **Remove** — irreversible; state exactly what is being removed and what holds
   the surviving copy
 
@@ -149,12 +149,12 @@ to take:
 | Option | Meaning |
 |---|---|
 | Apply the whole plan | Everything presented, in the order given |
-| Local steps only | Copy history, move the directory, deregister. Skips GitHub and Linear |
+| Local steps only | Copy history, move the directory, deregister. Skips GitHub and outside systems |
 | Resolve blockers first | Push, commit, or preserve what is unsaved; re-run afterwards |
 | Nothing for now | Change nothing. The plan stands as a record |
 
 Offer "Local steps only" whenever the plan contains any **Remote** item, since
-GitHub and Linear changes are the ones visible to other people and the ones
+changes to GitHub and outside systems are the ones visible to other people and the ones
 worth deferring. Offer "Resolve blockers first" whenever `blockers` is non-empty,
 and make it the recommended option in that case.
 
@@ -172,7 +172,7 @@ Ordering is a safety property, not a preference. See the reference for why:
 3. Remove worktrees with `git worktree remove`, then `git worktree prune`
 4. Move the working directory
 5. `gh repo archive` if in scope
-6. Update Linear
+6. Update outside systems the project is registered in
 7. Deregister
 
 Report each step as it completes. On failure, stop that store and continue with
@@ -204,7 +204,12 @@ the move re-arms the offer at the new location. The root covers `cd`-ing there
 directly; it does not cover the projects beneath it, since the hook matches
 exact paths rather than prefixes.
 
-Remove the `linear-sync` entry only if the project is going away entirely.
+**Outside registrations come from the scan.** In its `workflows` block, a check
+with `pass: true` and a `reads` value means the project is recorded in the file
+`reads` names: an issue tracker, an agent runner, whatever the user's own
+checklist covers. List each one in the plan. Remove such an entry only if the
+project is going away entirely, and follow the check's `fix` text for how that
+system expects to be changed. Without a checklist there is nothing to list here.
 
 Close with what moved where, what was removed, and anything left undone.
 
@@ -214,7 +219,8 @@ Close with what moved where, what was removed, and anything left undone.
   explicit per-item approval
 - Never delete a GitHub repository. `gh repo archive` is the only supported
   disposition; `--delete-repo` is permanent and breaks existing clones
-- Never delete a Linear project — set its state instead, preserving issue history
+- Never delete a project in an issue tracker — close or complete it instead,
+  preserving issue history
 - Never `rm -rf` a worktree; it corrupts the parent repo's metadata
 - Never copy a credential file into a git repository
 - Never make a public repository private as part of archiving
