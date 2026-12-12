@@ -196,9 +196,8 @@ fi
 HISTORY_JSON="$(printf '%s\n' "$HIST_ROWS" | jq -s -c '.' 2>/dev/null || echo '[]')"
 
 # --- Registries -------------------------------------------------------------
-PO_REG="${PROJECT_OPTIMIZER_HOME:-${HOME}/.claude/project-optimizer}/registry.json"
-PO_STATUS="none"
-[ -f "$PO_REG" ] && PO_STATUS="$(jq -r --arg p "$DIR" '.projects[$p].status // "none"' "$PO_REG" 2>/dev/null || echo none)"
+PO_STATUS="$(bash "$(dirname "$0")/registry.sh" get "$DIR" 2>/dev/null | jq -r '.status // "none"' 2>/dev/null || echo none)"
+[ -n "$PO_STATUS" ] || PO_STATUS="none"
 
 # Other systems this project is registered in (an issue tracker, an agent
 # runner) are the user's own and unknown to this script. The scan reports them

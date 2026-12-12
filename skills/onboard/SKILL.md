@@ -19,10 +19,9 @@ entry is recorded before explicit confirmation.
 ## Invocation
 
 Default the project path to the current working directory when no path argument
-is given, and use an **absolute** path everywhere. The registry is keyed by
-absolute path and the SessionStart hook looks up an absolute `cwd`; a relative
-key creates an entry that never matches, leaving the offer live in a directory
-that was fully onboarded. When the offer came from the hook, reuse the exact path
+is given, and use an **absolute** path everywhere. A project's record is named
+after its folder, and the scripts work that out from the path they are given, so a
+wrong or relative path records the wrong project. When the offer came from the hook, reuse the exact path
 the hook printed rather than re-deriving it. When the hook says the session is
 in a **worktree**, the path it printed is the parent repository — use that. Never
 onboard a worktree directory itself; it is a scratch copy, and a record keyed to it
@@ -112,6 +111,19 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" get "<absolute-path>"
 
 Anything under `answers` was given before, possibly on another machine. Show it
 as the default and ask for one confirmation. Do not ask those questions again.
+
+**Onboarded on another machine.** When `appliedElsewhere` lists a machine and
+`appliedHere` is false, this project was already onboarded there and the record
+came across with the user's synced state. Do not start over:
+
+- Skip every question the record answers. Ask only what is new on this machine.
+- Present the recorded choices (archetype, answers, waived checks) as the plan's
+  starting point, for one confirmation.
+- Most of the work is already done, because shared config arrived through git.
+  Plan only what is per machine: local settings, personal instruction files, and
+  any standing-workflow check that fails here.
+- If the user does not want it applied on this machine at all, invoke
+  `project-optimizer:skip`. It marks this machine only.
 
 Use `AskUserQuestion`, up to four questions per round, in as many rounds as it
 takes. Ask in this order, and skip any the scan or the record already settles:
@@ -299,6 +311,10 @@ that deliberately leaves the offer live.
 
 A project already in good shape is recorded as `optimized`; otherwise the hook
 re-offers it every session forever.
+
+`set … optimized` also marks onboarding as applied on **this** machine. A second
+machine sharing the record is then offered once, to apply its own per-machine
+parts, and not again after that.
 
 Close with a short summary of what changed, what was skipped and why, and any
 follow-up worth doing later.

@@ -13,7 +13,7 @@ It always proposes a plan first and changes nothing without approval.
 ## How it works
 
 ```
-SessionStart hook  ──▶  registry lookup  ──▶  unknown directory?
+SessionStart hook  ──▶  record lookup    ──▶  not onboarded here?
    (read-only)              (~/.claude/)              │
                                                       ▼
                                           one-line offer, injected as context
@@ -37,7 +37,8 @@ Only the skills write, and only after approval.
 | `scripts/session-start.sh` | Read-only offer. Silent for known or noise directories |
 | `scripts/scan-project.sh` | Deterministic project scan, emits JSON |
 | `scripts/archive-preflight.sh` | Inventories every store holding project state; reports what archiving would destroy |
-| `scripts/registry.sh` | Reads and writes onboarding state |
+| `scripts/registry.sh` | Reads and writes each project's record |
+| `scripts/lib-record.sh` | Maps a directory to its record file; shared by the hook and `registry.sh` |
 | `skills/onboard/` | Scan, interview, plan, apply |
 | `skills/audit/` | Read-only gap report; batch mode ranks many projects |
 | `skills/archive/` | Retire a project without orphaning its state |
@@ -144,29 +145,49 @@ nothing — the session continues normally.
 
 ## State
 
-`~/.claude/project-optimizer/registry.json`, keyed by absolute path:
+One file per project in `~/.claude/project-optimizer/records/`, named after the
+project folder:
 
 ```json
 {
-  "version": 1,
-  "projects": {
-    "/Users/you/code/thing": {
-      "status": "optimized",
-      "archetype": "mcp-server",
-      "updated": "2026-07-28T16:25:54Z",
-      "snoozeUntil": 0
-    }
+  "version": 2,
+  "name": "thing",
+  "remote": "github.com/you/thing",
+  "status": "optimized",
+  "archetype": "mcp-server",
+  "updated": "2026-07-28T16:25:54Z",
+  "snoozeUntil": 0,
+  "answers": { "primaryLocation": "this-machine", "surfaces": ["cloud"] },
+  "machines": {
+    "my-laptop": { "path": "/Users/you/code/thing", "applied": true, "at": "2026-07-28T16:25:54Z" }
   }
 }
 ```
 
-An entry can also hold `answers`: what you told onboarding about the project
-(primary location, other surfaces, audience). A later run starts from those and
-does not ask again.
+Nothing is written into your projects to track them. The record lives only here.
+
+`answers` is what you told onboarding about the project. A later run starts from
+those and does not ask again.
+
+### More than one machine
+
+The folder name is the project's identity, so the same project on two machines
+shares one record wherever the folder sits on each. To share records, sync the
+state directory with whatever you already use, or point `PROJECT_OPTIMIZER_HOME`
+at a folder that syncs. The plugin does no syncing of its own.
+
+- A project onboarded on one machine gets **one** offer on the other. Onboarding
+  there loads the first machine's choices and applies only the per-machine parts.
+- A decline or a snooze applies to the project, on every machine.
+- Two different projects with the same folder name are told apart by git remote.
+- Without sync, each machine simply keeps its own records and asks once.
+
+A `registry.json` from a version before 0.6.0 is moved into records the first
+time a skill writes, and kept as `registry.json.migrated`.
 
 Statuses: `optimized` (done), `declined` (never ask again), `snoozed` (ask again
-after `snoozeUntil`). Writes are atomic, and an unparseable registry is backed up
-and rebuilt rather than causing failures.
+after `snoozeUntil`). Writes are atomic, and an unreadable record is set aside
+and replaced rather than causing failures.
 
 Set `PROJECT_OPTIMIZER_HOME` to relocate all state. The test suite uses this to
 sandbox itself; without it, tests write fixtures into the real registry.

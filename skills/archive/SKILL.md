@@ -22,7 +22,7 @@ real projects surfaced four cases where a project was about to be reported safe
 on evidence that did not support it.
 
 Default the path to the current working directory, and resolve it to an absolute
-path — the registries are keyed by absolute path.
+path. A record is named after the project's folder and found from the path given.
 
 - `--plan-only` — present the plan and stop without prompting. For batch review,
   or when the user is comparing several projects before deciding
@@ -192,17 +192,15 @@ and report — a duplicated project is a minor annoyance, a lost one is not.
 ### 8. Deregister
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<original-path>" declined
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<archived-path>" declined
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<archive-root>" declined
 ```
 
-Register **all three**. The original stops the hook if the directory is ever
-recreated. The archived path matters because moving a project outside `~/claude`
-does *not* stop the hook — it fires in any directory not in its noise list, so
-the move re-arms the offer at the new location. The root covers `cd`-ing there
-directly; it does not cover the projects beneath it, since the hook matches
-exact paths rather than prefixes.
+Register **both**. A record goes by folder name, so declining the archived path
+also covers the original location if the directory is ever recreated there, and
+every other machine that shares the record. The archive root is a different
+folder name and needs its own entry: it covers `cd`-ing there directly. It does
+not cover the projects beneath it.
 
 **Outside registrations come from the scan.** In its `workflows` block, a check
 with `pass: true` and a `reads` value means the project is recorded in the file

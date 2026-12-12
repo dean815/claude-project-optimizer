@@ -12,7 +12,7 @@ working directory alone orphans the other five.
 | Git worktrees | `<project>/.claude/worktrees/`, `.git/worktrees` | Only if pushed |
 | GitHub repo | remote | Deletion is permanent; archiving is not |
 | Outside systems | an issue tracker, an agent runner: whatever the user's checklist joins the project to | Issue history is lost on delete |
-| project-optimizer | `~/.claude/project-optimizer/registry.json` | Trivially rebuilt |
+| project-optimizer | `~/.claude/project-optimizer/records/` | Trivially rebuilt |
 
 Conversation history is the asymmetric one. Code is usually reproducible or
 pushed; the reasoning that produced it exists in exactly one place.

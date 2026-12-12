@@ -17,8 +17,7 @@ triages projects that were never onboarded at all.
 ## Invocation
 
 Default the path to the current working directory when none is given, and resolve
-it to an absolute path — the registry is keyed by absolute path and will not match
-otherwise.
+it to an absolute path. A project's record is found from the path given.
 
 ## Single project
 
@@ -78,6 +77,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" get "<absolute-path>"
 ```
 
 An empty object means the project was never onboarded — report gaps, not drift.
+`appliedHere: false` with machines in `appliedElsewhere` means it was onboarded on
+another machine: shared config should already be present, so a gap in committed
+files is drift, and a gap in per-machine setup is simply not done here yet.
 Otherwise note explicitly when something configured during onboarding has since
 regressed. That is drift, and it is more interesting than a gap never filled.
 
