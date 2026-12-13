@@ -447,6 +447,26 @@ assert "$(printf '%s' "$EX" | jq -e '.configured == true and (has("error") | not
   "the shipped example checklist evaluates without error"
 assert "$(is "$(wfpass "$EX" instruction-files)" true)" "the shipped example's instruction-files check works"
 
+# An optional check the user declined for one project must stop being reported
+# for it. The first real onboarding run recorded the decision and the scan
+# ignored it, so the check would have come back on every audit.
+WVP="$TMP/waive-proj"; mkdir -p "$WVP"
+( cd "$WVP" && git init -q . )
+printf '{"version":1,"checks":[{"id":"opt","level":"optional","check":{"files":["nope"]}},{"id":"req","level":"required","check":{"files":["nope"]}}]}\n' > "$TMP/waive.json"
+wscan() { PROJECT_OPTIMIZER_WORKFLOWS="$TMP/waive.json" bash "$ROOT/scripts/scan-project.sh" "$WVP" --no-github 2>/dev/null | jq -c '.workflows'; }
+assert "$(printf '%s' "$(wscan)" | jq -e '.missingOptional == 1 and .waived == 0' >/dev/null 2>&1 && echo true || echo false)" \
+  "an optional check counts as missing until it is declined"
+bash "$ROOT/scripts/registry.sh" answers "$WVP" '{"waived":["opt","req"]}' >/dev/null
+WS="$(wscan)"
+assert "$(printf '%s' "$WS" | jq -e '.missingOptional == 0 and .waived == 1 and (.checks[] | select(.id == "opt") | .waived)' >/dev/null 2>&1 && echo true || echo false)" \
+  "a declined optional check is marked waived and no longer counted"
+assert "$(printf '%s' "$WS" | jq -e '.missingRequired == 1 and (.checks[] | select(.id == "req") | .waived | not)' >/dev/null 2>&1 && echo true || echo false)" \
+  "a required check cannot be waived"
+BEFORE="$(find "$PROJECT_OPTIMIZER_HOME" -type f | sort)"
+bash "$ROOT/scripts/scan-project.sh" "$TMP/never-recorded-$$" --no-github >/dev/null 2>&1; wscan >/dev/null
+assert "$([ "$BEFORE" = "$(find "$PROJECT_OPTIMIZER_HOME" -type f | sort)" ] && echo true || echo false)" \
+  "the scan reads the record without creating any state"
+
 # --------------------------------------------------------------------------
 echo
 echo "[instruction files]"

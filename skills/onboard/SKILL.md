@@ -187,6 +187,13 @@ Use these keys so every run and every machine reads them the same way:
 | `cloudNeeds` | The MCP servers and plugins picked in question 3 |
 | `waived` | Ids of optional checks the user declined |
 
+**Say only what is true about other machines.** This plugin does not sync
+anything. Whether the record reaches another machine depends on whether the user
+syncs the state folder, which cannot be seen from here. Never write "the record
+syncs" or promise an offer on the other machine. Say what the user must do there,
+and that the other machine will pick up these choices *if* the state folder is
+shared.
+
 Answers are not an onboarding result. Recording them does not silence the offer;
 only `set` does that, in step 7.
 
@@ -225,6 +232,9 @@ improvising:
 - `pass: false` — propose one plan item. Use the check's `title` as the item and its
   `fix` as what to do. `fix` is the user's own instruction, written for this purpose.
 - `level: optional` — ask whether this project needs it. Never assume it does.
+  When the user says no, add the check's `id` to the `waived` answer. That is the
+  only thing that switches it off: the scan reads it and stops reporting the check
+- `waived: true` — already declined for this project. Say nothing and do not ask
 - `pass: null` — the system that check reads is not on this machine. Say nothing.
 
 When `workflows.configured` is false there is no checklist. Skip the area, and say

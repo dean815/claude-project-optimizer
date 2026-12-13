@@ -51,6 +51,8 @@ true:
 - `pass: false` and `level: optional` — **Polish**. Say that it is optional, so the
   user decides per project
 - `pass: null` — the system that check reads is not on this machine. Say nothing
+- `waived: true` — the user declined this optional check for this project. Say
+  nothing
 
 When `workflows.configured` is false there is no checklist; skip this part without
 comment. When the block carries an `error`, report the error once.

@@ -356,6 +356,19 @@ fi
 # SECURITY: the project path, name and repo reach jq as --arg values and are
 # never interpolated into a filter or a command. A project-relative path that is
 # absolute or contains ".." is refused.
+# Optional checks the user declined for THIS project during onboarding. They are
+# kept in the project's record, so a declined check stops being reported instead
+# of coming back on every audit. Read straight from the record file: the scan
+# must stay read-only, and registry.sh creates state.
+# shellcheck source=scripts/lib-record.sh
+. "$(dirname "$0")/lib-record.sh"
+WAIVED='[]'
+REC_FILE="$(po_record_file "$DIR")"
+if [ -f "$REC_FILE" ]; then
+  WAIVED="$(jq -c '[.answers.waived // [] | .[] | select(type == "string")]' "$REC_FILE" 2>/dev/null || true)"
+  [ -n "$WAIVED" ] || WAIVED='[]'
+fi
+
 WF_FILE="${PROJECT_OPTIMIZER_WORKFLOWS:-${PROJECT_OPTIMIZER_HOME:-${HOME}/.claude/project-optimizer}/workflows.json}"
 WF_JSON='{"configured":false}'
 
@@ -465,6 +478,7 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
       --argjson pass "$pass" \
       --arg detail "$detail" \
       --arg reads "$reads" \
+      --argjson waived "$WAIVED" \
       '{id: ($chk.id // ""),
         title: ($chk.title // $chk.id // ""),
         level: (if $chk.level == "optional" then "optional" else "required" end),
@@ -472,6 +486,7 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
         applies: $applies,
         pass: (if $applies then $pass else null end),
         detail: $detail,
+        waived: ($chk.level == "optional" and (($waived | index($chk.id // "")) != null)),
         reads: (if $reads == "" then null else $reads end),
         fix: ($chk.fix // "")}' 2>/dev/null)" || res=""
     [ -n "$res" ] && WF_RESULTS="${WF_RESULTS}${res}"$'\n'
@@ -482,7 +497,8 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
       source: $source,
       checks: .,
       missingRequired: ([.[] | select(.applies and .pass == false and .level == "required")] | length),
-      missingOptional: ([.[] | select(.applies and .pass == false and .level == "optional")] | length),
+      missingOptional: ([.[] | select(.applies and .pass == false and .level == "optional" and (.waived | not))] | length),
+      waived:          ([.[] | select(.applies and .pass == false and .waived)] | length),
       unavailable:     ([.[] | select(.applies and .pass == null)] | length)
     }' 2>/dev/null)" || WF_JSON=""
   [ -n "$WF_JSON" ] || WF_JSON='{"configured":true,"error":"could not evaluate the checklist"}'
