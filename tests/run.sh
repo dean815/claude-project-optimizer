@@ -302,6 +302,37 @@ assert "$([ "$(bash "$ROOT/scripts/archive-preflight.sh" "$REPO" --no-github 2>/
   | jq -r '.blockers | length')" -gt 0 ] && echo true || echo false)" \
   "blockers are reported for an unpushed repo"
 
+# Claude's own state for a project. A fake config directory stands in for
+# ~/.claude so nothing depends on the machine running the suite.
+CD="$TMP/claude-dir"; ENC="$(printf '%s' "$AR" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$CD/sessions" "$CD/projects/$ENC/memory" "$CD/projects/other-proj/memory"
+printf 'note\n' > "$CD/projects/$ENC/memory/MEMORY.md"
+printf 'note\n' > "$CD/projects/other-proj/memory/MEMORY.md"
+printf '{"projects":{"%s":{"mcpServers":{"local-db":{"env":{"K":"sk-archive-secret"}}},"allowedTools":["a","b"]},"%s/.claude/worktrees/w":{},"/somewhere/else":{}}}\n' \
+  "$AR" "$AR" > "$TMP/arch-claude.json"
+APF() { PROJECT_OPTIMIZER_CLAUDE_DIR="$CD" PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/arch-claude.json" \
+  bash "$ROOT/scripts/archive-preflight.sh" "$AR" --no-github 2>/dev/null; }
+A1="$(APF)"
+# Memory with no transcript beside it has no cwd to match on; it was invisible.
+assert "$(printf '%s' "$A1" | jq -e '.memory.files == 1 and (.memory.dirs | length) == 1' >/dev/null 2>&1 && echo true || echo false)" \
+  "the project's memory folder is listed, another project's is not"
+assert "$(printf '%s' "$A1" | jq -e '.claudeConfig.count == 2 and (.claudeConfig.entries[0].mcpServers == ["local-db"])' >/dev/null 2>&1 && echo true || echo false)" \
+  "the folder's config entries are reported, worktree included, by name"
+assert "$(printf '%s' "$A1" | grep -q 'sk-archive-secret' && echo false || echo true)" \
+  "no value from Claude's config reaches the preflight output"
+assert "$(printf '%s' "$A1" | jq -e '.runningSessions == []' >/dev/null 2>&1 && echo true || echo false)" \
+  "no session is reported when none is running"
+# A live session in the folder blocks; a dead one, or one elsewhere, does not.
+printf '{"pid":%s,"cwd":"%s"}\n' "$$" "$AR/sub" > "$CD/sessions/live.json"
+printf '{"pid":999999,"cwd":"%s"}\n' "$AR" > "$CD/sessions/dead.json"
+printf '{"pid":%s,"cwd":"%s-other"}\n' "$$" "$AR" > "$CD/sessions/elsewhere.json"
+printf 'not json' > "$CD/sessions/broken.json"
+A2="$(APF)"
+assert "$(printf '%s' "$A2" | jq -e --argjson me "$$" '[.runningSessions[].pid] == [$me]' >/dev/null 2>&1 && echo true || echo false)" \
+  "only a live session inside the folder is reported"
+assert "$(printf '%s' "$A2" | jq -e '.blockers[0] | test("CLAUDE SESSION IS RUNNING")' >/dev/null 2>&1 && echo true || echo false)" \
+  "a running session is the first blocker"
+
 bash "$ROOT/scripts/archive-preflight.sh" '/nonexistent/pa"th' --no-github 2>/dev/null \
   | jq empty >/dev/null 2>&1 \
   && ok "preflight emits valid JSON for a bad path" \

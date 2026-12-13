@@ -48,6 +48,19 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/scan-project.sh" "<absolute-path>" --no-gith
 
 If either emits an `error` key, stop and report it.
 
+### Stop if a Claude session is running there
+
+`runningSessions` lists live Claude sessions whose working directory is the
+project or inside it. When it is not empty, **do not copy, move or remove any of
+Claude's state**: not the history folders, not memory, not the config entry. A
+live session is still writing those files. Tell the user which sessions (by pid),
+ask them to close each one, and run preflight again.
+
+The session running this skill counts when it was started inside the project.
+Say so plainly: archive a project from a session started somewhere else.
+
+Git work is unaffected. Pushing, and reporting blockers, can go ahead.
+
 ### 2. Propose a tier
 
 Consult `${CLAUDE_PLUGIN_ROOT}/references/archive-tiers.md`. Map from the scan's
@@ -134,6 +147,16 @@ Group by store, marked with what each action costs:
 - **Remove** — irreversible; state exactly what is being removed and what holds
   the surviving copy
 
+**Name memory separately, as data to keep.** `memory.dirs` lists the project's
+memory folders: notes kept across sessions, inside the history folder. They are
+small, partly hand-written and exist nowhere else. Every tier keeps them,
+including `delete`. Say how many files, and where they will be copied.
+
+**List the config entries.** `claudeConfig.entries` are this folder's entries in
+Claude's own config file (one for the project, one per worktree), with any MCP
+servers that were added for this folder only. Those server definitions are lost
+with the entry, so name them.
+
 Include the conversation history size. Users routinely do not know it exists, and
 it is often the largest single artifact — state the figure rather than a vague
 reference to transcripts.
@@ -173,7 +196,21 @@ Ordering is a safety property, not a preference. See the reference for why:
 4. Move the working directory
 5. `gh repo archive` if in scope
 6. Update outside systems the project is registered in
-7. Deregister
+7. Remove Claude's local data for the folder, only after step 2's copy is verified:
+
+   ```bash
+   claude purge "<original-path>" --dry-run     # show exactly what would go
+   claude purge "<original-path>"               # only once the user has seen that list
+   ```
+
+   `claude purge` deletes the transcripts, **the memory folder**, task and
+   file-history data and the config entry for that folder, on this computer only.
+   It works from the path, so it still finds the data after the folder has moved. Always run the dry run
+   first and show its output. Never pass `--yes`, and never `--all`. Never edit
+   the config file by hand: it holds every project's settings and a bad write
+   breaks all of them. Skip this step for the `dormant` tier, and whenever
+   `runningSessions` is not empty.
+8. Deregister
 
 Report each step as it completes. On failure, stop that store and continue with
 the others, then say clearly what did not happen.
@@ -220,6 +257,9 @@ Close with what moved where, what was removed, and anything left undone.
 - Never delete a project in an issue tracker — close or complete it instead,
   preserving issue history
 - Never `rm -rf` a worktree; it corrupts the parent repo's metadata
+- Never touch Claude's state for a folder while a Claude session is running in it
+- Never purge before the copy of history and memory has been verified, and never
+  without showing the dry run first
 - Never copy a credential file into a git repository
 - Never make a public repository private as part of archiving
 - Never remove conversation history before confirming the copy succeeded

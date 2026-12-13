@@ -112,11 +112,12 @@ trusted, in-sync branches flagged as local-only, a blocker asserting uniqueness
 it had not verified, and only `origin` being checked when a backup remote held
 the history.
 
-**Archiving** — the reverse direction. A project holds state in six places:
+**Archiving** — the reverse direction. A project holds state in several places:
 working directory, conversation history (`~/.claude/projects/`, which nothing
-else copies), git worktrees, the GitHub repo, any outside system your checklist
+else copies), the memory notes kept inside it, the folder's entry in Claude's own
+config, git worktrees, the GitHub repo, any outside system your checklist
 joins it to, and this plugin's registry.
-Deleting the directory orphans the other five. `archive` inventories all of them,
+Deleting the directory orphans the rest. `archive` inventories all of them,
 reports what would be lost — unpushed commits, stashes, local-only branches,
 worktrees with unsaved work, untracked credential files — and works in an order
 where nothing is removed before its content is confirmed safe elsewhere.
@@ -205,6 +206,8 @@ Your standing-workflow checklist, if you write one, lives in the same directory 
 - Tracked secrets are reported, never auto-remediated: they need rotation first,
   and removing them from history is the user's decision
 - Credentials are never written into any file, including `.mcp.json` and examples
+- Archiving never touches Claude's state for a folder while a Claude session is
+  running in it, and never purges before the copy is verified
 - Archiving never deletes a GitHub repo (`gh repo archive` only), never deletes a
   project in an issue tracker, never `rm -rf`s a worktree, and never removes an original
   before verifying the copy

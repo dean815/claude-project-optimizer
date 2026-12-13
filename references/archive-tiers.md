@@ -1,14 +1,16 @@
 # Archive Tiers and Store Disposition
 
-## The six stores
+## The stores
 
 Archiving a project means deciding what happens in each of these. Deleting the
-working directory alone orphans the other five.
+working directory alone orphans the rest.
 
 | Store | Location | Recoverable if lost? |
 |---|---|---|
 | Working directory | `<project>/` | Only via the remote, and only what was committed |
 | Conversation history | `~/.claude/projects/<encoded>/` | **No. Nothing else holds a copy** |
+| Memory | `~/.claude/projects/<encoded>/memory/` | **No.** Notes kept across sessions, partly hand-written |
+| Claude's config entry | the folder's entry in `~/.claude.json` | Trust and tool approvals are trivial; MCP servers added for this folder only are not |
 | Git worktrees | `<project>/.claude/worktrees/`, `.git/worktrees` | Only if pushed |
 | GitHub repo | remote | Deletion is permanent; archiving is not |
 | Outside systems | an issue tracker, an agent runner: whatever the user's checklist joins the project to | Issue history is lost on delete |
@@ -140,6 +142,17 @@ tracked. Keep labels; they stay attached to closed issues.
 
 Remove a registration only if the directory is going away entirely. A moved
 project keeps its links.
+
+### Memory and the config entry
+
+Memory lives inside the history folder, so a full copy of history carries it. It
+is listed on its own because the `delete` tier skips history and must still keep
+memory: copy the `memory/` folder to the archive root before anything is removed.
+
+The folder's entry in Claude's config is removed with `claude purge`, never by
+editing the file. Run `claude purge <path> --dry-run` first and show the output.
+Purge also deletes the transcripts, so it comes after the copy is verified, and
+never while a session is running in the folder.
 
 ### Untracked credential files
 
