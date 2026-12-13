@@ -530,6 +530,56 @@ assert "$(jqt "$ISCAN" '.claude.instructionBytes == 3000')" "a standalone AGENTS
 
 # --------------------------------------------------------------------------
 echo
+echo "[agents]"
+# A project documented for another agent was reported as failing because it had
+# no CLAUDE.md. The scan now reports the layout and a best-effort read of use.
+# Empty stand-ins keep each agent's real history out of the results.
+AGH="$TMP/agent-homes"; mkdir -p "$AGH/claude" "$AGH/codex/sessions/2026" "$AGH/gemini"
+ascan() { PROJECT_OPTIMIZER_CLAUDE_DIR="$AGH/claude" PROJECT_OPTIMIZER_CODEX_DIR="$AGH/codex" \
+  PROJECT_OPTIMIZER_GEMINI_DIR="$AGH/gemini" bash "$ROOT/scripts/scan-project.sh" "$1" --no-github 2>/dev/null | jq -c '.agents'; }
+AGP="$TMP/agent-proj"; mkdir -p "$AGP"
+( cd "$AGP" && git init -q . && git config user.email t@example.com && git config user.name t )
+assert "$(jqt "$(ascan "$AGP")" '.layout == "none" and .likelyUsed == {claude:false,codex:false,antigravity:false}')" \
+  "a project with no instruction file reports layout none and no use"
+printf '# proj\n\nBuild with make.\n' > "$AGP/AGENTS.md"
+AGP_REAL="$(cd "$AGP" && pwd)"
+printf '{"type":"session_meta","payload":{"cwd":"%s"}}\n' "$AGP_REAL" > "$AGH/codex/sessions/2026/a.jsonl"
+printf '{"type":"session_meta","payload":{"cwd":"%s-other"}}\n' "$AGP_REAL" > "$AGH/codex/sessions/2026/b.jsonl"
+printf 'not json\n' > "$AGH/codex/sessions/2026/c.jsonl"
+A="$(ascan "$AGP")"
+assert "$(jqt "$A" '.layout == "agents-only" and .likelyUsed.codex and (.likelyUsed.claude | not)')" \
+  "AGENTS.md alone is agents-only, and a Codex session in the folder counts as use"
+assert "$(jqt "$A" '.signs.codex == ["session history"]')" "a session in a similarly named folder is not counted"
+printf '@AGENTS.md\n' > "$AGP/CLAUDE.md"
+assert "$(jqt "$(ascan "$AGP")" '.layout == "shared" and .files.claudeOwnBytes == 0')" \
+  "a CLAUDE.md that only imports AGENTS.md is the shared layout with no text of its own"
+printf '@AGENTS.md\n\n## Claude only\n\nUse the deploy skill.\n' > "$AGP/CLAUDE.md"
+A="$(ascan "$AGP")"
+assert "$(jqt "$A" '.layout == "shared" and .files.claudeOwnBytes > 20 and (.signs.claude | index("CLAUDE.md") != null)')" \
+  "Claude-only text below the import is measured separately"
+assert "$(jqt "$A" '.likelyUsed.claude | not')" "files alone show setup, not use"
+printf '# proj\n\nOwn text.\n' > "$AGP/CLAUDE.md"
+assert "$(jqt "$(ascan "$AGP")" '.layout == "split"')" "two files with their own text are reported as split"
+rm -f "$AGP/AGENTS.md"
+assert "$(jqt "$(ascan "$AGP")" '.layout == "claude-only"')" "CLAUDE.md alone is claude-only"
+# History and commit trailers.
+ENCP="$(printf '%s' "$AGP_REAL" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$AGH/claude/projects/$ENCP"; printf '{}\n' > "$AGH/claude/projects/$ENCP/s.jsonl"
+printf '{"projects":{"%s":"p"}}\n' "$AGP_REAL" > "$AGH/gemini/projects.json"
+( cd "$AGP" && git add -A && git commit -qm "work
+
+Co-authored-by: Codex <codex@example.com>" )
+A="$(ascan "$AGP")"
+assert "$(jqt "$A" '.likelyUsed == {claude:true,codex:true,antigravity:true} and (.signs.codex | index("commit co-author") != null)')" \
+  "session history and commit co-author lines are read for each agent"
+# Limits that silently cut instructions short.
+head -c 40000 /dev/zero | tr '\0' 'x' > "$AGP/AGENTS.md"; printf 'x\n' > "$AGP/GEMINI.md"
+A="$(ascan "$AGP")"
+assert "$(jqt "$A" '(.warnings | length) == 2 and (.warnings[0] | test("32 KiB"))')" \
+  "an oversized AGENTS.md and a GEMINI.md beside it are both warned about"
+
+# --------------------------------------------------------------------------
+echo
 echo "[surfaces]"
 # A cloud session gets a fresh clone and nothing from the home directory. The
 # scan says what such a session would be missing.

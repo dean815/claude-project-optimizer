@@ -51,6 +51,7 @@ Only the skills write, and only after approval.
 /project-optimizer:onboard                    # onboard the current directory
 /project-optimizer:onboard --area github      # only the GitHub checks
 /project-optimizer:onboard --area surfaces    # only the cloud and multi-machine checks
+/project-optimizer:onboard --area agents      # only the multi-agent instruction layout
 /project-optimizer:audit                      # read-only gap report
 /project-optimizer:audit --batch ~/claude     # rank every project under a root
 /project-optimizer:archive                    # inventory, plan, then ask
@@ -91,6 +92,13 @@ never deletes.
 hygiene files (`.gitignore`, no tracked secrets), collaboration config (branch
 protection, PR and issue templates, CODEOWNERS), and automation (CI, Dependabot,
 secret scanning).
+
+**Agents** — a project is set up for more than one coding agent by default.
+`AGENTS.md` is the shared source, read directly by Codex and Antigravity, and
+`CLAUDE.md` imports it and keeps only what Claude Code alone understands. Changes
+are additive: the agent already in use loads the same instructions afterwards.
+The scan also gives a best-effort read of which agents have worked on a project.
+See [references/agents.md](references/agents.md).
 
 **Surfaces** — a project is rarely used from one place. Onboarding asks where it
 mainly lives and where else it runs: a second machine, cloud sessions, scheduled

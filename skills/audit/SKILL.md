@@ -57,6 +57,22 @@ true:
 When `workflows.configured` is false there is no checklist; skip this part without
 comment. When the block carries an `error`, report the error once.
 
+### Agents
+
+The scan's `agents` block says how the instruction files are laid out for more
+than one coding agent (see `references/agents.md`).
+
+- `layout: shared` — nothing to report
+- `layout: agents-only` — **Polish**, not a Gap. The project is documented; say
+  that Claude Code will not read it until a one-line `CLAUDE.md` imports it
+- `layout: claude-only` — **Polish**. Other agents have nothing to read
+- `layout: split` — a **Gap**. Two files holding their own text drift apart
+- `layout: none` — a **Gap**. No instruction file at all
+- Each entry in `agents.warnings` — **Polish**, quoted as given
+
+Never report a missing `CLAUDE.md` as a Gap when `AGENTS.md` exists. Mention
+`agents.likelyUsed` in one line, as a best-effort read.
+
 ### Surfaces
 
 The scan's `surfaces.cloud` block says what a cloud session of this project would
@@ -177,6 +193,8 @@ Shared with the `onboard` skill:
 - **`${CLAUDE_PLUGIN_ROOT}/references/github-checklist.md`** — What "properly
   configured" means for each GitHub category
 - **`${CLAUDE_PLUGIN_ROOT}/references/layout-checks.md`** — Directory organization checks
+- **`${CLAUDE_PLUGIN_ROOT}/references/agents.md`** — What each coding agent reads
+  and the shared layout to aim for
 - **`${CLAUDE_PLUGIN_ROOT}/references/surfaces.md`** — What each surface can see and
   what the scan reports about cloud readiness
 - **`${CLAUDE_PLUGIN_ROOT}/references/workflows.md`** — The user's standing-workflow

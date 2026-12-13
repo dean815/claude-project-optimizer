@@ -145,6 +145,11 @@ filling in a file whose job is to import.
 Two files carrying the same instructions drift apart. When both `CLAUDE.md` and
 `AGENTS.md` hold real text, propose making one import the other.
 
+`agents.md` has the full rules for this: which agent reads which file, the layout
+to aim for, and how to move an existing `CLAUDE.md` there without changing what
+Claude Code loads. When this template is used to write a new file, write it as
+`AGENTS.md` and add the one-line `CLAUDE.md`.
+
 ## Nested CLAUDE.md files
 
 In a monorepo, a `CLAUDE.md` in a subdirectory loads when work happens there.
