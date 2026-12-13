@@ -26,7 +26,8 @@ for 7 days.
 
 Two outcomes, and the difference matters:
 
-- **`declined`** — permanent. The hook never offers here again. Use for
+- **`declined`** — permanent, on every machine that shares the record. The hook
+  never offers for this project again. Use for
   directories that are not projects, throwaway scratch space, or projects
   deliberately left unconfigured.
 - **`snoozed`** — temporary, defaults to 7 days. The offer returns after the
@@ -46,9 +47,18 @@ Check the existing entry first:
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" get "<path>"
 ```
 
-If the status is already `optimized`, this directory was onboarded and the hook is
-already quiet here. Say so and record nothing — writing `declined` would discard a
-real result and fix nothing.
+If the status is already `optimized`, look at `appliedHere`:
+
+- `appliedHere: true` — this directory was onboarded and the hook is already quiet
+  here. Say so and record nothing. Writing `declined` would discard a real result.
+- `appliedHere: false` — it was onboarded on another machine (`appliedElsewhere`)
+  and the offer is about applying it on this one. Do not write `declined` or
+  `snoozed`: both change the project's status on every machine. Mark this machine
+  only:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" dismiss "<path>"
+```
 
 Otherwise record it:
 
@@ -65,8 +75,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<path>" snoozed "" 30
 
 Default `<path>` to the current working directory when none is given. When the
 offer came from the SessionStart hook, reuse the exact path the hook printed in
-its message rather than re-deriving it — the registry is keyed by exact string
-match, and a symlink-resolved variant creates an entry that silences nothing.
+its message rather than re-deriving it. A record is named after the project's
+folder, so a different path can mean a different record.
 
 ## Confirming
 

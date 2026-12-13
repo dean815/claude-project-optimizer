@@ -23,6 +23,14 @@ trap 'rm -rf "$TMP" "$HOOK_TMP"' EXIT
 # which it did until this was added.
 export PROJECT_OPTIMIZER_HOME="$TMP/state"
 mkdir -p "$PROJECT_OPTIMIZER_HOME"
+# The scan reads the names of the user's own MCP servers and plugins. Point it
+# at files that do not exist, so results never depend on the machine running
+# the suite. Individual tests override these with fixtures.
+export PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/no-claude.json"
+export PROJECT_OPTIMIZER_USER_SETTINGS="$TMP/no-settings.json"
+# A suite started from inside a cloud or Remote Control session must not
+# inherit that session's markers.
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_BRIDGE_SESSION_ID
 
 PASS=0; FAIL=0
 ok()  { printf '  ok    %s\n' "$1"; PASS=$((PASS + 1)); }
@@ -165,10 +173,19 @@ for src in startup resume; do
   OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"$src\"}" | bash "$ROOT/scripts/session-start.sh")"
   assert "$([ -n "$OUT" ] && echo true || echo false)" "hook fires on '$src'"
 done
-for src in compact clear; do
+# A fork (/branch, --fork-session, a conversation moved to the background) is
+# not a new session in the directory either. It was offered until 0.5.0.
+for src in compact clear fork; do
   OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"$src\"}" | bash "$ROOT/scripts/session-start.sh")"
   assert "$([ -z "$OUT" ] && echo true || echo false)" "hook is silent on '$src'"
 done
+
+# A cloud session discards its home directory, so nothing recorded there
+# survives and the offer would return on every session.
+OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"startup\"}" | CLAUDE_CODE_REMOTE=true bash "$ROOT/scripts/session-start.sh")"
+assert "$([ -z "$OUT" ] && echo true || echo false)" "hook is silent in a cloud session"
+OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"startup\"}" | CLAUDE_CODE_REMOTE=false bash "$ROOT/scripts/session-start.sh")"
+assert "$([ -n "$OUT" ] && echo true || echo false)" "hook still fires when CLAUDE_CODE_REMOTE is not 'true'"
 
 # Noise directories must never be offered.
 for d in "$HOME" "$HOME/Downloads" /tmp /private/tmp "$HOME/.claude"; do
@@ -232,10 +249,10 @@ assert "$([ -z "$OUT" ] && echo true || echo false)" \
 bash "$ROOT/scripts/registry.sh" remove "$HOOK_REPO" >/dev/null 2>&1
 
 # Regression: this suite once wrote its fixtures into the user's real registry.
-assert "$([ -f "$PROJECT_OPTIMIZER_HOME/registry.json" ] && echo true || echo false)" \
+assert "$([ -n "$(find "$PROJECT_OPTIMIZER_HOME/records" -name '*.json' 2>/dev/null | head -1)" ] && echo true || echo false)" \
   "PROJECT_OPTIMIZER_HOME redirects registry writes"
-REAL_REG="$HOME/.claude/project-optimizer/registry.json"
-if [ -f "$REAL_REG" ] && grep -q "$TMP" "$REAL_REG" 2>/dev/null; then
+REAL_REG="$HOME/.claude/project-optimizer"
+if [ -d "$REAL_REG" ] && grep -rq "$TMP" "$REAL_REG" 2>/dev/null; then
   bad "tests do not touch the real registry"
 else
   ok "tests do not touch the real registry"
@@ -284,6 +301,37 @@ assert "$([ "$(PF | jq -r '.git.unpushed')" -eq 0 ] && echo true || echo false)"
 assert "$([ "$(bash "$ROOT/scripts/archive-preflight.sh" "$REPO" --no-github 2>/dev/null \
   | jq -r '.blockers | length')" -gt 0 ] && echo true || echo false)" \
   "blockers are reported for an unpushed repo"
+
+# Claude's own state for a project. A fake config directory stands in for
+# ~/.claude so nothing depends on the machine running the suite.
+CD="$TMP/claude-dir"; ENC="$(printf '%s' "$AR" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$CD/sessions" "$CD/projects/$ENC/memory" "$CD/projects/other-proj/memory"
+printf 'note\n' > "$CD/projects/$ENC/memory/MEMORY.md"
+printf 'note\n' > "$CD/projects/other-proj/memory/MEMORY.md"
+printf '{"projects":{"%s":{"mcpServers":{"local-db":{"env":{"K":"sk-archive-secret"}}},"allowedTools":["a","b"]},"%s/.claude/worktrees/w":{},"/somewhere/else":{}}}\n' \
+  "$AR" "$AR" > "$TMP/arch-claude.json"
+APF() { PROJECT_OPTIMIZER_CLAUDE_DIR="$CD" PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/arch-claude.json" \
+  bash "$ROOT/scripts/archive-preflight.sh" "$AR" --no-github 2>/dev/null; }
+A1="$(APF)"
+# Memory with no transcript beside it has no cwd to match on; it was invisible.
+assert "$(printf '%s' "$A1" | jq -e '.memory.files == 1 and (.memory.dirs | length) == 1' >/dev/null 2>&1 && echo true || echo false)" \
+  "the project's memory folder is listed, another project's is not"
+assert "$(printf '%s' "$A1" | jq -e '.claudeConfig.count == 2 and (.claudeConfig.entries[0].mcpServers == ["local-db"])' >/dev/null 2>&1 && echo true || echo false)" \
+  "the folder's config entries are reported, worktree included, by name"
+assert "$(printf '%s' "$A1" | grep -q 'sk-archive-secret' && echo false || echo true)" \
+  "no value from Claude's config reaches the preflight output"
+assert "$(printf '%s' "$A1" | jq -e '.runningSessions == []' >/dev/null 2>&1 && echo true || echo false)" \
+  "no session is reported when none is running"
+# A live session in the folder blocks; a dead one, or one elsewhere, does not.
+printf '{"pid":%s,"cwd":"%s"}\n' "$$" "$AR/sub" > "$CD/sessions/live.json"
+printf '{"pid":999999,"cwd":"%s"}\n' "$AR" > "$CD/sessions/dead.json"
+printf '{"pid":%s,"cwd":"%s-other"}\n' "$$" "$AR" > "$CD/sessions/elsewhere.json"
+printf 'not json' > "$CD/sessions/broken.json"
+A2="$(APF)"
+assert "$(printf '%s' "$A2" | jq -e --argjson me "$$" '[.runningSessions[].pid] == [$me]' >/dev/null 2>&1 && echo true || echo false)" \
+  "only a live session inside the folder is reported"
+assert "$(printf '%s' "$A2" | jq -e '.blockers[0] | test("CLAUDE SESSION IS RUNNING")' >/dev/null 2>&1 && echo true || echo false)" \
+  "a running session is the first blocker"
 
 bash "$ROOT/scripts/archive-preflight.sh" '/nonexistent/pa"th' --no-github 2>/dev/null \
   | jq empty >/dev/null 2>&1 \
@@ -430,6 +478,213 @@ assert "$(printf '%s' "$EX" | jq -e '.configured == true and (has("error") | not
   "the shipped example checklist evaluates without error"
 assert "$(is "$(wfpass "$EX" instruction-files)" true)" "the shipped example's instruction-files check works"
 
+# An optional check the user declined for one project must stop being reported
+# for it. The first real onboarding run recorded the decision and the scan
+# ignored it, so the check would have come back on every audit.
+WVP="$TMP/waive-proj"; mkdir -p "$WVP"
+( cd "$WVP" && git init -q . )
+printf '{"version":1,"checks":[{"id":"opt","level":"optional","check":{"files":["nope"]}},{"id":"req","level":"required","check":{"files":["nope"]}}]}\n' > "$TMP/waive.json"
+wscan() { PROJECT_OPTIMIZER_WORKFLOWS="$TMP/waive.json" bash "$ROOT/scripts/scan-project.sh" "$WVP" --no-github 2>/dev/null | jq -c '.workflows'; }
+assert "$(printf '%s' "$(wscan)" | jq -e '.missingOptional == 1 and .waived == 0' >/dev/null 2>&1 && echo true || echo false)" \
+  "an optional check counts as missing until it is declined"
+bash "$ROOT/scripts/registry.sh" answers "$WVP" '{"waived":["opt","req"]}' >/dev/null
+WS="$(wscan)"
+assert "$(printf '%s' "$WS" | jq -e '.missingOptional == 0 and .waived == 1 and (.checks[] | select(.id == "opt") | .waived)' >/dev/null 2>&1 && echo true || echo false)" \
+  "a declined optional check is marked waived and no longer counted"
+assert "$(printf '%s' "$WS" | jq -e '.missingRequired == 1 and (.checks[] | select(.id == "req") | .waived | not)' >/dev/null 2>&1 && echo true || echo false)" \
+  "a required check cannot be waived"
+BEFORE="$(find "$PROJECT_OPTIMIZER_HOME" -type f | sort)"
+bash "$ROOT/scripts/scan-project.sh" "$TMP/never-recorded-$$" --no-github >/dev/null 2>&1; wscan >/dev/null
+assert "$([ "$BEFORE" = "$(find "$PROJECT_OPTIMIZER_HOME" -type f | sort)" ] && echo true || echo false)" \
+  "the scan reads the record without creating any state"
+
+# --------------------------------------------------------------------------
+echo
+echo "[instruction files]"
+# CLAUDE.md is often a one-line import. Judged by its own size, a documented
+# project read as empty (this repository's own CLAUDE.md is 11 bytes).
+IF="$TMP/instr"
+mkdir -p "$IF/.claude/rules" "$IF/.claude/skills/demo"
+( cd "$IF" && git init -q . && git config user.email test@example.com && git config user.name test )
+printf '@AGENTS.md\n' > "$IF/CLAUDE.md"
+head -c 3000 /dev/zero | tr '\0' 'x' > "$IF/AGENTS.md"
+printf 'rule\n' > "$IF/.claude/rules/style.md"
+printf 'skill\n' > "$IF/.claude/skills/demo/SKILL.md"
+printf '{}\n' > "$IF/.claude/settings.local.json"
+ISCAN="$(bash "$ROOT/scripts/scan-project.sh" "$IF" --no-github 2>/dev/null)"
+jqt() { printf '%s' "$1" | jq -e "$2" >/dev/null 2>&1 && echo true || echo false; }
+assert "$(jqt "$ISCAN" '.claude.claudeMdImports == ["AGENTS.md"]')" "an @import in CLAUDE.md is reported"
+assert "$(jqt "$ISCAN" '.claude.instructionBytes > 3000 and .claude.claudeMdBytes < 20')" \
+  "instructionBytes counts the imported file, not just CLAUDE.md"
+assert "$(jqt "$ISCAN" '.claude.hasAgentsMd and .claude.rules == 1 and .claude.projectSkills == 1 and .claude.hasLocalSettings')" \
+  "AGENTS.md, rules, project skills and local settings are reported"
+# An import path is text from the repository. It must not be followed outside it.
+printf 'secret-outside\n' > "$TMP/outside.md"
+printf '@../outside.md\n@/etc/hosts\n@~/.ssh/config\n' > "$IF/CLAUDE.md"
+ISCAN="$(bash "$ROOT/scripts/scan-project.sh" "$IF" --no-github 2>/dev/null)"
+assert "$(jqt "$ISCAN" '.claude.claudeMdImports == []')" "an import that leaves the project is refused"
+# AGENTS.md alone still documents the project.
+rm -f "$IF/CLAUDE.md"
+ISCAN="$(bash "$ROOT/scripts/scan-project.sh" "$IF" --no-github 2>/dev/null)"
+assert "$(jqt "$ISCAN" '.claude.instructionBytes == 3000')" "a standalone AGENTS.md counts as instructions"
+
+# --------------------------------------------------------------------------
+echo
+echo "[surfaces]"
+# A cloud session gets a fresh clone and nothing from the home directory. The
+# scan says what such a session would be missing.
+SF="$TMP/surf"
+mkdir -p "$SF/.claude"
+( cd "$SF" && git init -q . && git config user.email test@example.com && git config user.name test \
+  && printf 'x\n' > CLAUDE.md && git add CLAUDE.md && git commit -qm one )
+printf '{"mcpServers":{"shared":{"command":"x"}}}\n' > "$SF/.mcp.json"
+printf '{"enabledPlugins":{"kept@m":true}}\n' > "$SF/.claude/settings.json"
+printf '{"mcpServers":{"mine":{"command":"x","env":{"TOKEN":"sk-do-not-leak"}},"shared":{"command":"x"}},"projects":{"%s":{"mcpServers":{"local-one":{"command":"y"}}}}}\n' \
+  "$(cd "$SF" && pwd)" > "$TMP/claude.json"
+printf '{"enabledPlugins":{"kept@m":true,"only-mine@m":true,"off@m":false}}\n' > "$TMP/user-settings.json"
+SSCAN="$(PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/claude.json" PROJECT_OPTIMIZER_USER_SETTINGS="$TMP/user-settings.json" \
+  bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.hasRemote == false and .surfaces.cloud.unpushedCommits == 1')" \
+  "no remote and unpushed commits are reported"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.notCommitted == [".mcp.json", ".claude/settings.json"]')" \
+  "Claude config that is not in git is listed, committed config is not"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyMcpServers == ["local-one", "mine"]')" \
+  "user and folder-scoped MCP servers are listed, minus those the project declares"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyPlugins == ["only-mine@m"]')" \
+  "plugins on for the user and not enabled by the project are listed"
+assert "$(printf '%s' "$SSCAN" | grep -q 'sk-do-not-leak' && echo false || echo true)" \
+  "no value from the user's config reaches the scan output, only names"
+assert "$(jqt "$SSCAN" '.surfaces.current.cloud == false')" "an ordinary run is not reported as cloud"
+SSCAN="$(CLAUDE_CODE_REMOTE=true bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
+assert "$(jqt "$SSCAN" '.surfaces.current.cloud == true and .surfaces.cloud.userOnlyMcpServers == []')" \
+  "a cloud run is reported, and absent user config yields empty lists"
+# A broken user config must not break the scan.
+printf 'not json' > "$TMP/broken.json"
+SSCAN="$(PROJECT_OPTIMIZER_CLAUDE_JSON="$TMP/broken.json" PROJECT_OPTIMIZER_USER_SETTINGS="$TMP/broken.json" \
+  bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
+assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyMcpServers == [] and .surfaces.cloud.userOnlyPlugins == [] and (.project.path | length) > 0')" \
+  "an unreadable user config yields empty lists and the scan completes"
+
+# Interview answers are kept with the project's record.
+AP="$TMP/answers-proj"; mkdir -p "$AP"
+bash "$ROOT/scripts/registry.sh" answers "$AP" '{"primaryLocation":"this-machine","surfaces":["cloud"]}' >/dev/null
+bash "$ROOT/scripts/registry.sh" answers "$AP" '{"audience":"personal"}' >/dev/null
+bash "$ROOT/scripts/registry.sh" set "$AP" optimized cli-tool >/dev/null
+AG="$(bash "$ROOT/scripts/registry.sh" get "$AP")"
+assert "$(jqt "$AG" '.answers.primaryLocation == "this-machine" and .answers.audience == "personal" and .status == "optimized"')" \
+  "answers merge across calls and survive recording a status"
+bash "$ROOT/scripts/registry.sh" answers "$AP" 'not-json' >/dev/null 2>&1
+assert "$([ $? -ne 0 ] && echo true || echo false)" "answers that are not a JSON object are refused"
+mkdir -p "$HOOK_TMP/answers-only"
+bash "$ROOT/scripts/registry.sh" answers "$HOOK_TMP/answers-only" '{"audience":"personal"}' >/dev/null
+OUT="$(echo "{\"cwd\":\"$HOOK_TMP/answers-only\",\"source\":\"startup\"}" | bash "$ROOT/scripts/session-start.sh")"
+assert "$([ -n "$OUT" ] && echo true || echo false)" "answers alone do not silence the offer"
+
+# --------------------------------------------------------------------------
+echo
+echo "[records across machines]"
+# One record per project, named after the folder, so two machines that sync the
+# state directory share it. Each test machine is a PROJECT_OPTIMIZER_HOST value
+# and its own copy of the folder, at a different path.
+reg()  { bash "$ROOT/scripts/registry.sh" "$@"; }
+hook() { jq -n --arg c "$1" '{cwd: $c, source: "startup"}' | bash "$ROOT/scripts/session-start.sh"; }
+MA="$HOOK_TMP/machine-a/shared-proj"; MB="$HOOK_TMP/machine-b/shared-proj"
+mkdir -p "$MA" "$MB"
+OUT="$(PROJECT_OPTIMIZER_HOST=mac-a hook "$MA")"
+assert "$(printf '%s' "$OUT" | grep -q 'onboarding has not been run' && echo true || echo false)" \
+  "a folder never onboarded is offered, and the offer says so"
+assert "$(printf '%s' "$OUT" | grep -q 'first Claude Code session' && echo false || echo true)" \
+  "the offer no longer claims this is the first session"
+PROJECT_OPTIMIZER_HOST=mac-a reg answers "$MA" '{"audience":"personal"}' >/dev/null
+PROJECT_OPTIMIZER_HOST=mac-a reg set "$MA" optimized cli-tool >/dev/null
+assert "$([ -f "$PROJECT_OPTIMIZER_HOME/records/shared-proj.json" ] && echo true || echo false)" \
+  "the record file is named after the project folder"
+assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-a hook "$MA")" ] && echo true || echo false)" \
+  "the machine that onboarded is silent"
+OUT="$(PROJECT_OPTIMIZER_HOST=mac-b hook "$MB")"
+assert "$(printf '%s' "$OUT" | grep -q 'onboarded on another machine (mac-a)' && echo true || echo false)" \
+  "the other machine gets one offer naming where it was onboarded"
+GB="$(PROJECT_OPTIMIZER_HOST=mac-b reg get "$MB")"
+assert "$(jqt "$GB" '.appliedHere == false and .appliedElsewhere == ["mac-a"] and .answers.audience == "personal" and .archetype == "cli-tool"')" \
+  "the other machine reads the first machine's choices"
+PROJECT_OPTIMIZER_HOST=mac-b reg set "$MB" optimized cli-tool >/dev/null
+assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-b hook "$MB")$(PROJECT_OPTIMIZER_HOST=mac-a hook "$MA")" ] && echo true || echo false)" \
+  "after that, neither machine offers again"
+assert "$(jqt "$(cat "$PROJECT_OPTIMIZER_HOME/records/shared-proj.json")" '(.machines | keys) == ["mac-a","mac-b"] and .machines["mac-a"].path != .machines["mac-b"].path')" \
+  "the record keeps each machine's own path"
+
+# "Not on this machine" must not change the project for the machine that did
+# the work: a decline or snooze written there would re-arm or cancel it.
+MC="$HOOK_TMP/machine-c/shared-proj"; mkdir -p "$MC"
+assert "$([ -n "$(PROJECT_OPTIMIZER_HOST=mac-c hook "$MC")" ] && echo true || echo false)" "a third machine is offered"
+PROJECT_OPTIMIZER_HOST=mac-c reg dismiss "$MC" >/dev/null
+assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-c hook "$MC")" ] && echo true || echo false)" "dismissing silences that machine"
+assert "$(jqt "$(PROJECT_OPTIMIZER_HOST=mac-a reg get "$MA")" '.status == "optimized" and .appliedHere == true')" \
+  "and leaves the project's status alone for the others"
+
+# A decline or a snooze is about the project, so it holds on every machine.
+DA="$HOOK_TMP/machine-a/not-a-project"; DB="$HOOK_TMP/machine-b/not-a-project"
+mkdir -p "$DA" "$DB"
+PROJECT_OPTIMIZER_HOST=mac-a reg set "$DA" declined >/dev/null
+assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-b hook "$DB")" ] && echo true || echo false)" \
+  "a decline on one machine silences the other"
+
+# Two different projects can share a folder name. The remote tells them apart.
+RA="$HOOK_TMP/machine-a/twin"; RB="$HOOK_TMP/machine-b/twin"
+mkdir -p "$RA" "$RB"
+( cd "$RA" && git init -q . && git remote add origin git@github.com:Someone/Twin.git )
+( cd "$RB" && git init -q . && git remote add origin https://github.com/other/twin )
+PROJECT_OPTIMIZER_HOST=mac-a reg set "$RA" optimized >/dev/null
+OUT="$(PROJECT_OPTIMIZER_HOST=mac-b hook "$RB")"
+assert "$(printf '%s' "$OUT" | grep -q 'onboarding has not been run' && echo true || echo false)" \
+  "same folder name with a different remote is a different project"
+PROJECT_OPTIMIZER_HOST=mac-b reg set "$RB" declined >/dev/null
+assert "$(jqt "$(PROJECT_OPTIMIZER_HOST=mac-a reg get "$RA")" '.status == "optimized"')" \
+  "recording the second project leaves the first one's record alone"
+# The ssh and https spellings of one repo are the same project.
+RC="$HOOK_TMP/machine-c/twin"; mkdir -p "$RC"
+( cd "$RC" && git init -q . && git remote add origin https://github.com/someone/twin.git )
+OUT="$(PROJECT_OPTIMIZER_HOST=mac-c hook "$RC")"
+assert "$(printf '%s' "$OUT" | grep -q 'another machine (mac-a)' && echo true || echo false)" \
+  "ssh and https forms of one remote match"
+
+# A folder name is untrusted text and becomes part of a file name.
+ODD="$HOOK_TMP/odd/we\"ird \$(touch PWNED2) name"
+mkdir -p "$ODD"
+reg set "$ODD" declined >/dev/null 2>&1
+assert "$([ -z "$(hook "$ODD")" ] && echo true || echo false)" "an oddly named folder is recorded and silenced"
+assert "$([ ! -e "$ROOT/PWNED2" ] && [ ! -e PWNED2 ] && [ -z "$(find "$PROJECT_OPTIMIZER_HOME" "$HOOK_TMP" -name PWNED2 2>/dev/null)" ] && echo true || echo false)" \
+  "a hostile folder name runs nothing"
+assert "$(find "$PROJECT_OPTIMIZER_HOME/records" -type f | grep -q '[^A-Za-z0-9._/-]' && echo false || echo true)" \
+  "record file names use a safe character set"
+
+# The hook's contract is that it never writes.
+BEFORE="$(find "$PROJECT_OPTIMIZER_HOME" -type f -exec cksum {} + | sort)"
+hook "$HOOK_TMP/machine-a/never-seen-$$" >/dev/null 2>&1; mkdir -p "$HOOK_TMP/fresh"; hook "$HOOK_TMP/fresh" >/dev/null
+PROJECT_OPTIMIZER_HOST=mac-z hook "$MA" >/dev/null
+AFTER="$(find "$PROJECT_OPTIMIZER_HOME" -type f -exec cksum {} + | sort)"
+assert "$([ "$BEFORE" = "$AFTER" ] && echo true || echo false)" "the hook leaves the state directory untouched"
+
+# Records from before 0.6.0 lived in one registry.json keyed by path.
+OLD_HOME="$TMP/old-state"; mkdir -p "$OLD_HOME" "$HOOK_TMP/legacy-a" "$HOOK_TMP/legacy-b"
+printf '{"version":1,"projects":{"%s":{"status":"optimized","archetype":"library","updated":"2026-01-01T00:00:00Z","snoozeUntil":0},"%s":{"status":"declined","updated":"2026-01-01T00:00:00Z","snoozeUntil":0}}}\n' \
+  "$HOOK_TMP/legacy-a" "$HOOK_TMP/legacy-b" > "$OLD_HOME/registry.json"
+assert "$([ -z "$(PROJECT_OPTIMIZER_HOME="$OLD_HOME" hook "$HOOK_TMP/legacy-a")" ] && echo true || echo false)" \
+  "the hook honours an old registry.json before anything has migrated it"
+assert "$([ ! -d "$OLD_HOME/records" ] && echo true || echo false)" "and does so without migrating it itself"
+LG="$(PROJECT_OPTIMIZER_HOME="$OLD_HOME" PROJECT_OPTIMIZER_HOST=mac-a reg get "$HOOK_TMP/legacy-a")"
+assert "$(jqt "$LG" '.status == "optimized" and .archetype == "library" and .appliedHere == true')" \
+  "the first registry command migrates old entries into records"
+assert "$([ ! -f "$OLD_HOME/registry.json" ] && [ -f "$OLD_HOME/registry.json.migrated" ] && echo true || echo false)" \
+  "the old file is kept under a new name, not deleted"
+assert "$([ -z "$(PROJECT_OPTIMIZER_HOME="$OLD_HOME" PROJECT_OPTIMIZER_HOST=mac-a hook "$HOOK_TMP/legacy-a")$(PROJECT_OPTIMIZER_HOME="$OLD_HOME" hook "$HOOK_TMP/legacy-b")" ] && echo true || echo false)" \
+  "migrated projects stay silent"
+
+# A record damaged by a sync conflict must not block the project forever.
+printf 'not json' > "$PROJECT_OPTIMIZER_HOME/records/broken-proj.json"; mkdir -p "$HOOK_TMP/broken-proj"
+reg set "$HOOK_TMP/broken-proj" declined >/dev/null 2>&1
+assert "$(jqt "$(reg get "$HOOK_TMP/broken-proj")" '.status == "declined"')" "an unreadable record is replaced on the next write"
+
 # --------------------------------------------------------------------------
 echo
 echo "[public repo hygiene]"
@@ -447,6 +702,14 @@ done
 HOMEPATHS="$(grep -rn -E '/(Users|home)/[A-Za-z0-9_-]+/' "$ROOT/skills" "$ROOT/references" "$ROOT/scripts" "$ROOT/hooks" 2>/dev/null \
   | grep -v -E '/(Users|home)/you/' || true)"
 assert "$([ -z "$HOMEPATHS" ] && echo true || echo false)" "no private home path in skills, references, scripts or hooks"
+# One person's tooling must not come back: no tracker is named in a script, and
+# no reference file lists plugins to switch on or off.
+assert "$(grep -rqi 'linear' "$ROOT/scripts" "$ROOT/hooks" && echo false || echo true)" \
+  "no script names a specific issue tracker"
+assert "$([ ! -e "$ROOT/references/plugin-matrix.md" ] && echo true || echo false)" \
+  "the list of named plugins is gone"
+DEAD="$(grep -rn 'plugin-matrix' "$ROOT/skills" "$ROOT/references" "$ROOT/README.md" 2>/dev/null || true)"
+assert "$([ -z "$DEAD" ] && echo true || echo false)" "nothing still points at plugin-matrix.md"
 VERS="$(jq -r '.version' "$ROOT/.claude-plugin/plugin.json") $(jq -r '.metadata.version' "$ROOT/.claude-plugin/marketplace.json") $(jq -r '.plugins[0].version' "$ROOT/.claude-plugin/marketplace.json")"
 assert "$(printf '%s' "$VERS" | awk '{print ($1 == $2 && $2 == $3) ? "true" : "false"}')" \
   "the version is the same in plugin.json and both places in marketplace.json ($VERS)"

@@ -23,8 +23,11 @@ Three layers, deliberately separated:
   Facts live here so skills spend questions only on what a script cannot know.
 - `skills/*/SKILL.md` — judgment. Reasons over scan JSON, proposes, applies.
 
-State lives outside the repo at `~/.claude/project-optimizer/registry.json`,
-keyed by absolute path. `session-start.sh` and `registry.sh` must canonicalize
+State lives outside the repo at `~/.claude/project-optimizer/records/`, one file
+per project, named after the project folder so machines that sync the directory
+share it. `scripts/lib-record.sh` maps a directory to its record file and is
+sourced by both the hook and `registry.sh`: never duplicate that rule. Nothing
+is ever written into a project to track it. `session-start.sh` and `registry.sh` must canonicalize
 paths identically (`cd … && pwd`) or entries silently never match.
 
 The standing-workflow checklist is the user's data, not the plugin's. It lives in
@@ -45,6 +48,15 @@ breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in ea
   the source has moved. Bump `version` in BOTH `.claude-plugin/plugin.json` and
   `.claude-plugin/marketplace.json` (they must match) or a fix never reaches
   anyone who installed from the marketplace — including you.
+- **The hook is silent in cloud sessions and on `fork`.** A cloud session
+  (`CLAUDE_CODE_REMOTE=true`) discards its home directory, so nothing recorded
+  there survives. `fork` (`/branch`, `--fork-session`, backgrounding a chat) is not
+  a new session. Neither can be triggered headlessly; `tests/run.sh` feeds the
+  hook both directly.
+- **The scan reads names from the user's own config, never values.**
+  `surfaces.cloud` lists MCP server and plugin names from `~/.claude.json` and
+  `~/.claude/settings.json`. Tests redirect both with
+  `PROJECT_OPTIMIZER_CLAUDE_JSON` and `PROJECT_OPTIMIZER_USER_SETTINGS`.
 - SessionStart also fires on `compact` and `clear`. The hook filters on
   `.source`; without that filter the offer re-injects mid-task. Verified: the
   payload really does carry `source` (alongside `cwd`, `session_id`,
@@ -78,7 +90,8 @@ breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in ea
 - **Never put anything personal in this repo.** It is public and has to work for
   anyone who installs it: no names, emails, machine names, private paths, team keys
   or one person's tooling. A check that only one user needs belongs in that user's
-  own `workflows.json`. `tests/run.sh` guards the obvious cases.
+  own `workflows.json`. That includes plugin names: `references/plugin-scoping.md`
+  describes kinds of plugin and reads the installed set at run time. `tests/run.sh` guards the obvious cases.
 
 - **Never interpolate a filename into a command string.** Filenames from
   `git ls-files` are untrusted — a repo can contain `a"; rm -rf ~; echo ".txt`.

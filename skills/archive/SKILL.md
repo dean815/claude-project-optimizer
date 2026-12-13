@@ -1,6 +1,6 @@
 ---
 name: archive
-description: This skill should be used when the user asks to "archive this project", "retire this project", "I'm done with this project", "clean up this directory", "shut down this repo", "wind down this project", or asks how to safely stop working on a project. Inventories every store holding state for it — working directory, conversation history, worktrees, GitHub, Linear, and the optimizer registry — reports what would be lost, and archives it in a safe order. Always produces a plan first and asks before changing anything. The counterpart to the onboard skill.
+description: This skill should be used when the user asks to "archive this project", "retire this project", "I'm done with this project", "clean up this directory", "shut down this repo", "wind down this project", or asks how to safely stop working on a project. Inventories every store holding state for it — working directory, conversation history, worktrees, GitHub, any tracker or runner the project is registered in, and the optimizer registry — reports what would be lost, and archives it in a safe order. Always produces a plan first and asks before changing anything. The counterpart to the onboard skill.
 argument-hint: "[path] [--tier delete|cold|full|dormant] [--plan-only]"
 allowed-tools: Read, Write, Bash, Glob, Grep, AskUserQuestion, Skill
 ---
@@ -22,7 +22,7 @@ real projects surfaced four cases where a project was about to be reported safe
 on evidence that did not support it.
 
 Default the path to the current working directory, and resolve it to an absolute
-path — the registries are keyed by absolute path.
+path. A record is named after the project's folder and found from the path given.
 
 - `--plan-only` — present the plan and stop without prompting. For batch review,
   or when the user is comparing several projects before deciding
@@ -47,6 +47,19 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/scan-project.sh" "<absolute-path>" --no-gith
 ```
 
 If either emits an `error` key, stop and report it.
+
+### Stop if a Claude session is running there
+
+`runningSessions` lists live Claude sessions whose working directory is the
+project or inside it. When it is not empty, **do not copy, move or remove any of
+Claude's state**: not the history folders, not memory, not the config entry. A
+live session is still writing those files. Tell the user which sessions (by pid),
+ask them to close each one, and run preflight again.
+
+The session running this skill counts when it was started inside the project.
+Say so plainly: archive a project from a session started somewhere else.
+
+Git work is unaffected. Pushing, and reporting blockers, can go ahead.
 
 ### 2. Propose a tier
 
@@ -130,9 +143,19 @@ vacuous rather than listing them as satisfied.
 Group by store, marked with what each action costs:
 
 - **Move** — reversible
-- **Remote** — affects GitHub or Linear
+- **Remote** — affects GitHub or another outside system
 - **Remove** — irreversible; state exactly what is being removed and what holds
   the surviving copy
+
+**Name memory separately, as data to keep.** `memory.dirs` lists the project's
+memory folders: notes kept across sessions, inside the history folder. They are
+small, partly hand-written and exist nowhere else. Every tier keeps them,
+including `delete`. Say how many files, and where they will be copied.
+
+**List the config entries.** `claudeConfig.entries` are this folder's entries in
+Claude's own config file (one for the project, one per worktree), with any MCP
+servers that were added for this folder only. Those server definitions are lost
+with the entry, so name them.
 
 Include the conversation history size. Users routinely do not know it exists, and
 it is often the largest single artifact — state the figure rather than a vague
@@ -149,12 +172,12 @@ to take:
 | Option | Meaning |
 |---|---|
 | Apply the whole plan | Everything presented, in the order given |
-| Local steps only | Copy history, move the directory, deregister. Skips GitHub and Linear |
+| Local steps only | Copy history, move the directory, deregister. Skips GitHub and outside systems |
 | Resolve blockers first | Push, commit, or preserve what is unsaved; re-run afterwards |
 | Nothing for now | Change nothing. The plan stands as a record |
 
 Offer "Local steps only" whenever the plan contains any **Remote** item, since
-GitHub and Linear changes are the ones visible to other people and the ones
+changes to GitHub and outside systems are the ones visible to other people and the ones
 worth deferring. Offer "Resolve blockers first" whenever `blockers` is non-empty,
 and make it the recommended option in that case.
 
@@ -172,8 +195,22 @@ Ordering is a safety property, not a preference. See the reference for why:
 3. Remove worktrees with `git worktree remove`, then `git worktree prune`
 4. Move the working directory
 5. `gh repo archive` if in scope
-6. Update Linear
-7. Deregister
+6. Update outside systems the project is registered in
+7. Remove Claude's local data for the folder, only after step 2's copy is verified:
+
+   ```bash
+   claude purge "<original-path>" --dry-run     # show exactly what would go
+   claude purge "<original-path>"               # only once the user has seen that list
+   ```
+
+   `claude purge` deletes the transcripts, **the memory folder**, task and
+   file-history data and the config entry for that folder, on this computer only.
+   It works from the path, so it still finds the data after the folder has moved. Always run the dry run
+   first and show its output. Never pass `--yes`, and never `--all`. Never edit
+   the config file by hand: it holds every project's settings and a bad write
+   breaks all of them. Skip this step for the `dormant` tier, and whenever
+   `runningSessions` is not empty.
+8. Deregister
 
 Report each step as it completes. On failure, stop that store and continue with
 the others, then say clearly what did not happen.
@@ -192,19 +229,22 @@ and report — a duplicated project is a minor annoyance, a lost one is not.
 ### 8. Deregister
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<original-path>" declined
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<archived-path>" declined
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<archive-root>" declined
 ```
 
-Register **all three**. The original stops the hook if the directory is ever
-recreated. The archived path matters because moving a project outside `~/claude`
-does *not* stop the hook — it fires in any directory not in its noise list, so
-the move re-arms the offer at the new location. The root covers `cd`-ing there
-directly; it does not cover the projects beneath it, since the hook matches
-exact paths rather than prefixes.
+Register **both**. A record goes by folder name, so declining the archived path
+also covers the original location if the directory is ever recreated there, and
+every other machine that shares the record. The archive root is a different
+folder name and needs its own entry: it covers `cd`-ing there directly. It does
+not cover the projects beneath it.
 
-Remove the `linear-sync` entry only if the project is going away entirely.
+**Outside registrations come from the scan.** In its `workflows` block, a check
+with `pass: true` and a `reads` value means the project is recorded in the file
+`reads` names: an issue tracker, an agent runner, whatever the user's own
+checklist covers. List each one in the plan. Remove such an entry only if the
+project is going away entirely, and follow the check's `fix` text for how that
+system expects to be changed. Without a checklist there is nothing to list here.
 
 Close with what moved where, what was removed, and anything left undone.
 
@@ -214,8 +254,12 @@ Close with what moved where, what was removed, and anything left undone.
   explicit per-item approval
 - Never delete a GitHub repository. `gh repo archive` is the only supported
   disposition; `--delete-repo` is permanent and breaks existing clones
-- Never delete a Linear project — set its state instead, preserving issue history
+- Never delete a project in an issue tracker — close or complete it instead,
+  preserving issue history
 - Never `rm -rf` a worktree; it corrupts the parent repo's metadata
+- Never touch Claude's state for a folder while a Claude session is running in it
+- Never purge before the copy of history and memory has been verified, and never
+  without showing the dry run first
 - Never copy a credential file into a git repository
 - Never make a public repository private as part of archiving
 - Never remove conversation history before confirming the copy succeeded

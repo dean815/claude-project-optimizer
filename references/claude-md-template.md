@@ -127,6 +127,24 @@ Improving directly, work additively:
 Report a large existing file (over ~200 lines) as a finding worth addressing, and
 show which specific sections could be cut and why. Do not simply truncate it.
 
+## Where instructions can live
+
+`CLAUDE.md` is one of several places, and the scan reports all of them:
+
+| File | Shared? | Use for |
+|---|---|---|
+| `CLAUDE.md` | Yes, committed | The project's standing instructions |
+| `AGENTS.md` | Yes, committed | The same content for other coding agents. Keep one source: put the text in `AGENTS.md` and make `CLAUDE.md` the single line `@AGENTS.md` |
+| `.claude/rules/*.md` | Yes, committed | Topic or path-specific rules, so they stay out of the main file |
+| `CLAUDE.local.md` | No, gitignored | One person's notes for this project |
+
+A `CLAUDE.md` that only imports another file is complete, not thin. Judge the set
+by `claude.instructionBytes`, never by `claudeMdBytes` alone, and never propose
+filling in a file whose job is to import.
+
+Two files carrying the same instructions drift apart. When both `CLAUDE.md` and
+`AGENTS.md` hold real text, propose making one import the other.
+
 ## Nested CLAUDE.md files
 
 In a monorepo, a `CLAUDE.md` in a subdirectory loads when work happens there.

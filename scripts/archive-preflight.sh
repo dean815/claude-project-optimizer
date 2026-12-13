@@ -172,19 +172,40 @@ UNTRACKED_SENSITIVE="$(find "$DIR" -maxdepth 2 \
 # Matched by the cwd recorded inside each transcript. The encoded directory name
 # cannot be reversed reliably: hyphens in a project name are indistinguishable
 # from path separators.
-HIST_DIR="${HOME}/.claude/projects"
+#
+# A project folder that holds only memory has no transcript to read a cwd from.
+# Encoding a path forwards IS deterministic (every character outside letters and
+# digits becomes "-"), so the project's own encoded name is matched as well.
+CLAUDE_DIR="${PROJECT_OPTIMIZER_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
+HIST_DIR="${CLAUDE_DIR}/projects"
+ENCODED_SELF="$(printf '%s' "$DIR" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
 HIST_ROWS=""; HIST_TOTAL_KB=0
+MEM_ROWS=""; MEM_FILES_TOTAL=0
 if [ -d "$HIST_DIR" ]; then
   while IFS= read -r d; do
     [ -z "$d" ] && continue
     f="$(find "$d" -maxdepth 1 -name '*.jsonl' 2>/dev/null | head -1)"
-    [ -z "$f" ] && continue
-    cwd="$(head -60 "$f" 2>/dev/null | jq -r 'select(.cwd != null) | .cwd' 2>/dev/null | head -1)"
+    cwd=""
+    [ -n "$f" ] && cwd="$(head -60 "$f" 2>/dev/null | jq -r 'select(.cwd != null) | .cwd' 2>/dev/null | head -1)"
+    if [ -z "$cwd" ] && [ "${d##*/}" = "$ENCODED_SELF" ]; then cwd="$DIR"; fi
     [ -z "$cwd" ] && continue
     case "$cwd" in
       "$DIR"|"$DIR"/*) ;;
       *) continue ;;
     esac
+    # Memory: notes Claude keeps about the project across sessions. It sits
+    # inside the history folder, is written by hand as much as by Claude, and
+    # exists nowhere else. Named separately so it is never swept up as
+    # disposable transcript data.
+    if [ -d "$d/memory" ]; then
+      mfiles="$(find "$d/memory" -type f 2>/dev/null | grep -c . || true)"
+      if [ "${mfiles:-0}" -gt 0 ]; then
+        mkb="$(du -sk "$d/memory" 2>/dev/null | cut -f1)"
+        MEM_FILES_TOTAL=$(( MEM_FILES_TOTAL + mfiles ))
+        MEM_ROWS="${MEM_ROWS}$(jq -nc --arg p "$d/memory" --argjson n "$mfiles" \
+          --argjson kb "${mkb:-0}" '{path:$p, files:$n, sizeKB:$kb}')"$'\n'
+      fi
+    fi
     kb="$(du -sk "$d" 2>/dev/null | cut -f1)"
     sessions="$(find "$d" -maxdepth 1 -name '*.jsonl' 2>/dev/null | grep -c . || true)"
     HIST_TOTAL_KB=$(( HIST_TOTAL_KB + ${kb:-0} ))
@@ -194,19 +215,65 @@ if [ -d "$HIST_DIR" ]; then
   done < <(find "$HIST_DIR" -maxdepth 1 -mindepth 1 -type d 2>/dev/null)
 fi
 HISTORY_JSON="$(printf '%s\n' "$HIST_ROWS" | jq -s -c '.' 2>/dev/null || echo '[]')"
+MEMORY_JSON="$(printf '%s\n' "$MEM_ROWS" | jq -s -c '.' 2>/dev/null || echo '[]')"
+
+# --- Claude sessions running in this folder ---------------------------------
+# A live session is still writing its transcript, memory and task files.
+# Copying or removing them underneath it loses or corrupts that work, so a
+# running session blocks everything that touches Claude's state.
+#
+# Two sources, merged: the session files Claude Code keeps while it runs, and
+# the working directory of any live `claude` process. Either alone can miss one.
+in_project() { case "$1" in "$DIR"|"$DIR"/*) return 0 ;; *) return 1 ;; esac; }
+RUN_ROWS=""
+if [ -d "$CLAUDE_DIR/sessions" ]; then
+  while IFS= read -r sf; do
+    [ -n "$sf" ] || continue
+    spid="$(jq -r '.pid // empty' "$sf" 2>/dev/null || true)"
+    scwd="$(jq -r '.cwd // empty' "$sf" 2>/dev/null || true)"
+    case "$spid" in ""|*[!0-9]*) continue ;; esac
+    in_project "$scwd" || continue
+    kill -0 "$spid" 2>/dev/null || continue
+    RUN_ROWS="${RUN_ROWS}$(jq -nc --argjson pid "$spid" --arg cwd "$scwd" '{pid:$pid, cwd:$cwd}')"$'\n'
+  done < <(find "$CLAUDE_DIR/sessions" -maxdepth 1 -type f -name '*.json' 2>/dev/null)
+fi
+if command -v pgrep >/dev/null 2>&1 && command -v lsof >/dev/null 2>&1; then
+  while IFS= read -r ppid_; do
+    case "$ppid_" in ""|*[!0-9]*) continue ;; esac
+    pcwd="$(lsof -a -d cwd -p "$ppid_" -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+    [ -n "$pcwd" ] || continue
+    in_project "$pcwd" || continue
+    RUN_ROWS="${RUN_ROWS}$(jq -nc --argjson pid "$ppid_" --arg cwd "$pcwd" '{pid:$pid, cwd:$cwd}')"$'\n'
+  done < <(pgrep -x claude 2>/dev/null || true)
+fi
+RUNNING_JSON="$(printf '%s\n' "$RUN_ROWS" | jq -s -c 'unique_by(.pid)' 2>/dev/null || echo '[]')"
+[ -n "$RUNNING_JSON" ] || RUNNING_JSON='[]'
+
+# --- The folder's entries in Claude's own config ----------------------------
+# ~/.claude.json keeps an entry per directory: trust, allowed tools, MCP servers
+# added for that folder. Worktrees have their own. Only names and counts are
+# read; an MCP server's settings can hold credentials.
+CLAUDE_JSON="${PROJECT_OPTIMIZER_CLAUDE_JSON:-${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json}"
+CONFIG_JSON='[]'
+if [ -f "$CLAUDE_JSON" ]; then
+  CONFIG_JSON="$(jq -c --arg p "$DIR" \
+    '[(.projects // {}) | to_entries[]
+      | select(.key == $p or (.key | startswith($p + "/")))
+      | {path: .key,
+         mcpServers: ((.value.mcpServers // {}) | keys),
+         allowedTools: ((.value.allowedTools // []) | length)}]' \
+    "$CLAUDE_JSON" 2>/dev/null || true)"
+  [ -n "$CONFIG_JSON" ] || CONFIG_JSON='[]'
+fi
 
 # --- Registries -------------------------------------------------------------
-PO_REG="${PROJECT_OPTIMIZER_HOME:-${HOME}/.claude/project-optimizer}/registry.json"
-PO_STATUS="none"
-[ -f "$PO_REG" ] && PO_STATUS="$(jq -r --arg p "$DIR" '.projects[$p].status // "none"' "$PO_REG" 2>/dev/null || echo none)"
+PO_STATUS="$(bash "$(dirname "$0")/registry.sh" get "$DIR" 2>/dev/null | jq -r '.status // "none"' 2>/dev/null || echo none)"
+[ -n "$PO_STATUS" ] || PO_STATUS="none"
 
-LINEAR_REG="${HOME}/.claude/linear-sync/registry.json"
-LINEAR_JSON='{"status":"none"}'
-if [ -f "$LINEAR_REG" ]; then
-  LINEAR_JSON="$(jq -c --arg p "$DIR" \
-    '(.projects[$p] // {status:"none"}) | {status:(.status // "none"), name, linearProjectUrl}' \
-    "$LINEAR_REG" 2>/dev/null || echo '{"status":"none"}')"
-fi
+# Other systems this project is registered in (an issue tracker, an agent
+# runner) are the user's own and unknown to this script. The scan reports them
+# from the user's standing-workflow checklist: a passing check with a `reads`
+# value names the outside file that holds the registration.
 
 # --- GitHub -----------------------------------------------------------------
 GH_JSON='{"checked":false,"reason":"skipped"}'
@@ -242,7 +309,10 @@ jq -n \
   --argjson history "$HISTORY_JSON" \
   --argjson historyTotalKB "${HIST_TOTAL_KB:-0}" \
   --arg poStatus "$PO_STATUS" \
-  --argjson linear "$LINEAR_JSON" \
+  --argjson memory "$MEMORY_JSON" \
+  --argjson memoryFiles "${MEM_FILES_TOTAL:-0}" \
+  --argjson running "$RUNNING_JSON" \
+  --argjson claudeConfig "$CONFIG_JSON" \
   --argjson github "$GH_JSON" \
   '{
     project: {path:$path, name:$name},
@@ -253,9 +323,15 @@ jq -n \
           unmergedBranches:$unmergedBranches, worktrees:$worktrees},
     untrackedSensitive: $untrackedSensitive,
     history: {dirs:$history, totalKB:$historyTotalKB, count:($history|length)},
-    registries: {projectOptimizer:$poStatus, linear:$linear},
+    memory: {dirs:$memory, files:$memoryFiles},
+    runningSessions: $running,
+    claudeConfig: {entries:$claudeConfig, count:($claudeConfig|length)},
+    registries: {projectOptimizer:$poStatus},
     github: $github,
     blockers: [
+      (if ($running|length) > 0
+         then "A CLAUDE SESSION IS RUNNING IN THIS FOLDER (pid \([$running[].pid|tostring]|join(", "))). It is still writing its transcript, memory and task files. Close it before copying, moving or removing any of Claude\u0027s state for this project."
+         else empty end),
       (if $isRepo and $uncommitted > 0 then "uncommitted changes (\($uncommitted) files)" else empty end),
       (if $isRepo and $noUpstream and $unpushed > 0 and ($headOnRemote|not)
          then "no remote — \($unpushed) commits exist only here" else empty end),

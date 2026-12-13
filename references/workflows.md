@@ -124,11 +124,14 @@ switches each check off wherever that system is not installed.
       "applies": true,
       "pass": false,
       "detail": "missing: AGENTS.md",
+      "waived": false,
+      "reads": null,
       "fix": "Make AGENTS.md the source of truth and import it from CLAUDE.md."
     }
   ],
   "missingRequired": 1,
   "missingOptional": 0,
+  "waived": 0,
   "unavailable": 0
 }
 ```
@@ -138,6 +141,16 @@ switches each check off wherever that system is not installed.
 | `true` | The project meets this check |
 | `false` | It does not. `detail` says what was missing |
 | `null` | The check does not apply here, or the system it reads is not on this machine |
+
+`waived` is true when the user declined this optional check for this project
+during onboarding. The decision is kept in the project's record, the check drops
+out of `missingOptional`, and neither skill raises it again. Only an optional
+check can be waived. To bring one back, remove its id from `answers.waived` in
+the record.
+
+`reads` is the file a `json` check consults when that file is outside the project,
+and `null` otherwise. A passing check with a `reads` value means the project is
+registered in that system, which is how `archive` knows what to deregister.
 
 Without a checklist the block is `{"configured": false}`. A checklist that is not
 valid JSON, or has no `checks` array, gives `{"configured": true, "error": "..."}`
@@ -153,7 +166,8 @@ items are proposed. Optional items are asked about, never assumed.
 as Polish. In batch mode the table carries each project's `missingRequired` and
 `missingOptional` counts.
 
-Both skills stay silent about a check with `pass: null`.
+Both skills stay silent about a check with `pass: null`, and about a failing
+optional check with `waived: true`.
 
 ## Writing the `fix` text
 

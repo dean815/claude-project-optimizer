@@ -1,18 +1,20 @@
 # Archive Tiers and Store Disposition
 
-## The six stores
+## The stores
 
 Archiving a project means deciding what happens in each of these. Deleting the
-working directory alone orphans the other five.
+working directory alone orphans the rest.
 
 | Store | Location | Recoverable if lost? |
 |---|---|---|
 | Working directory | `<project>/` | Only via the remote, and only what was committed |
 | Conversation history | `~/.claude/projects/<encoded>/` | **No. Nothing else holds a copy** |
+| Memory | `~/.claude/projects/<encoded>/memory/` | **No.** Notes kept across sessions, partly hand-written |
+| Claude's config entry | the folder's entry in `~/.claude.json` | Trust and tool approvals are trivial; MCP servers added for this folder only are not |
 | Git worktrees | `<project>/.claude/worktrees/`, `.git/worktrees` | Only if pushed |
 | GitHub repo | remote | Deletion is permanent; archiving is not |
-| Linear | project, label, `~/.claude/linear-sync/registry.json` | Issue history lost on delete |
-| project-optimizer | `~/.claude/project-optimizer/registry.json` | Trivially rebuilt |
+| Outside systems | an issue tracker, an agent runner: whatever the user's checklist joins the project to | Issue history is lost on delete |
+| project-optimizer | `~/.claude/project-optimizer/records/` | Trivially rebuilt |
 
 Conversation history is the asymmetric one. Code is usually reproducible or
 pushed; the reasoning that produced it exists in exactly one place.
@@ -54,7 +56,7 @@ For `context-workspace`: documents, research, specs. No source.
 | History | Move alongside |
 | Worktrees | Remove properly, then prune |
 | GitHub | `gh repo archive` — never delete |
-| Linear | Set project state to completed; keep the label |
+| Outside systems | Close or complete, never delete; keep labels |
 | Registries | Deregister |
 
 ### `dormant` — finished, but others may use it
@@ -128,14 +130,29 @@ permanent and breaks existing clones' remotes.
 Check open issues and PRs first. Archiving a repo with open issues silently
 abandons other people's reports.
 
-### Linear
+### Outside systems
 
-Set the project's state to completed rather than deleting it — deletion discards
-the issue history, which is usually the reason the project was tracked. Keep the
-issue label; it stays attached to closed issues.
+Which systems a project is registered in is the user's own setup. The scan's
+`workflows` block names them: a check with `pass: true` and a `reads` value means
+the project is recorded in that file.
 
-Remove the `~/.claude/linear-sync/registry.json` entry only if the directory is
-going away entirely. A moved project keeps its Linear link.
+In an issue tracker, set the project to completed rather than deleting it.
+Deletion discards the issue history, which is usually the reason the project was
+tracked. Keep labels; they stay attached to closed issues.
+
+Remove a registration only if the directory is going away entirely. A moved
+project keeps its links.
+
+### Memory and the config entry
+
+Memory lives inside the history folder, so a full copy of history carries it. It
+is listed on its own because the `delete` tier skips history and must still keep
+memory: copy the `memory/` folder to the archive root before anything is removed.
+
+The folder's entry in Claude's config is removed with `claude purge`, never by
+editing the file. Run `claude purge <path> --dry-run` first and show the output.
+Purge also deletes the transcripts, so it comes after the copy is verified, and
+never while a session is running in the folder.
 
 ### Untracked credential files
 

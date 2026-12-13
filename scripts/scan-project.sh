@@ -163,10 +163,45 @@ for pyfile in "$DIR/pyproject.toml" "$DIR/requirements.txt"; do
 done
 
 # --- Claude configuration -------------------------------------------------
+file_bytes() { wc -c < "$1" 2>/dev/null | tr -d ' ' || echo 0; }
+count_in() {  # count_in <dir> <find args…>  — 0 when the directory is absent
+  local d="$1"; shift
+  [ -d "$d" ] || { echo 0; return; }
+  find "$d" "$@" 2>/dev/null | wc -l | tr -d ' '
+}
+
 CLAUDE_MD_BYTES=0
+[ -f "$DIR/CLAUDE.md" ] && CLAUDE_MD_BYTES="$(file_bytes "$DIR/CLAUDE.md")"
+AGENTS_MD_BYTES=0
+[ -f "$DIR/AGENTS.md" ] && AGENTS_MD_BYTES="$(file_bytes "$DIR/AGENTS.md")"
+
+# CLAUDE.md can be a one-line import of another file (`@AGENTS.md`). Judging it
+# by its own size then calls a well-documented project empty. Follow imports one
+# level, inside the project only, and report the combined size.
+#
+# An import path is text from a file in the repository: handled as data, and
+# refused when absolute, home-relative or containing "..".
+CLAUDE_IMPORTS=""
+INSTRUCTION_BYTES="$CLAUDE_MD_BYTES"
 if [ -f "$DIR/CLAUDE.md" ]; then
-  CLAUDE_MD_BYTES="$(wc -c < "$DIR/CLAUDE.md" 2>/dev/null | tr -d ' ' || echo 0)"
+  while IFS= read -r imp; do
+    [ -n "$imp" ] || continue
+    case "$imp" in ""|/*|\~*|*..*) continue ;; esac
+    [ -f "$DIR/$imp" ] || continue
+    CLAUDE_IMPORTS="${CLAUDE_IMPORTS}${imp}"$'\n'
+    INSTRUCTION_BYTES=$(( INSTRUCTION_BYTES + $(file_bytes "$DIR/$imp") ))
+  done < <(grep -oE '(^|[[:space:]])@[A-Za-z0-9._/-]+' "$DIR/CLAUDE.md" 2>/dev/null \
+             | sed -E 's/^[[:space:]]*@//' | sort -u | head -20)
 fi
+# AGENTS.md on its own, with no CLAUDE.md importing it, still documents the project.
+if [ "$AGENTS_MD_BYTES" -gt 0 ] && ! printf '%s' "$CLAUDE_IMPORTS" | grep -qx 'AGENTS.md'; then
+  INSTRUCTION_BYTES=$(( INSTRUCTION_BYTES + AGENTS_MD_BYTES ))
+fi
+
+RULES_COUNT="$(count_in "$DIR/.claude/rules" -type f -name '*.md')"
+PROJECT_SKILLS="$(count_in "$DIR/.claude/skills" -type f -name 'SKILL.md')"
+PROJECT_AGENTS="$(count_in "$DIR/.claude/agents" -type f -name '*.md')"
+PROJECT_COMMANDS="$(count_in "$DIR/.claude/commands" -type f -name '*.md')"
 
 # --- Layout ---------------------------------------------------------------
 # Listed from inside $DIR so the prefix strip is a fixed "./" rather than a
@@ -321,6 +356,19 @@ fi
 # SECURITY: the project path, name and repo reach jq as --arg values and are
 # never interpolated into a filter or a command. A project-relative path that is
 # absolute or contains ".." is refused.
+# Optional checks the user declined for THIS project during onboarding. They are
+# kept in the project's record, so a declined check stops being reported instead
+# of coming back on every audit. Read straight from the record file: the scan
+# must stay read-only, and registry.sh creates state.
+# shellcheck source=scripts/lib-record.sh
+. "$(dirname "$0")/lib-record.sh"
+WAIVED='[]'
+REC_FILE="$(po_record_file "$DIR")"
+if [ -f "$REC_FILE" ]; then
+  WAIVED="$(jq -c '[.answers.waived // [] | .[] | select(type == "string")]' "$REC_FILE" 2>/dev/null || true)"
+  [ -n "$WAIVED" ] || WAIVED='[]'
+fi
+
 WF_FILE="${PROJECT_OPTIMIZER_WORKFLOWS:-${PROJECT_OPTIMIZER_HOME:-${HOME}/.claude/project-optimizer}/workflows.json}"
 WF_JSON='{"configured":false}'
 
@@ -352,6 +400,12 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
       applies=false
     fi
     pass=true; detail=""
+    # The file a `json` check reads, when it lives outside the project. A passing
+    # check of that kind means the project is registered in some other system,
+    # which the archive skill has to know about to deregister it.
+    reads=""
+    r_file="$(printf '%s' "$chk" | jq -r '.check.json.file // ""')"
+    case "$r_file" in \~/*|/*) reads="$r_file" ;; esac
 
     if [ "$applies" = true ]; then
       # files: every listed path must exist.
@@ -423,6 +477,8 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
       --argjson applies "$applies" \
       --argjson pass "$pass" \
       --arg detail "$detail" \
+      --arg reads "$reads" \
+      --argjson waived "$WAIVED" \
       '{id: ($chk.id // ""),
         title: ($chk.title // $chk.id // ""),
         level: (if $chk.level == "optional" then "optional" else "required" end),
@@ -430,6 +486,8 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
         applies: $applies,
         pass: (if $applies then $pass else null end),
         detail: $detail,
+        waived: ($chk.level == "optional" and (($waived | index($chk.id // "")) != null)),
+        reads: (if $reads == "" then null else $reads end),
         fix: ($chk.fix // "")}' 2>/dev/null)" || res=""
     [ -n "$res" ] && WF_RESULTS="${WF_RESULTS}${res}"$'\n'
   done < <(jq -c '.checks[]' "$WF_FILE" 2>/dev/null)
@@ -439,13 +497,93 @@ if [ -f "$WF_FILE" ] && jq -e '(.checks | type) == "array"' "$WF_FILE" >/dev/nul
       source: $source,
       checks: .,
       missingRequired: ([.[] | select(.applies and .pass == false and .level == "required")] | length),
-      missingOptional: ([.[] | select(.applies and .pass == false and .level == "optional")] | length),
+      missingOptional: ([.[] | select(.applies and .pass == false and .level == "optional" and (.waived | not))] | length),
+      waived:          ([.[] | select(.applies and .pass == false and .waived)] | length),
       unavailable:     ([.[] | select(.applies and .pass == null)] | length)
     }' 2>/dev/null)" || WF_JSON=""
   [ -n "$WF_JSON" ] || WF_JSON='{"configured":true,"error":"could not evaluate the checklist"}'
 elif [ -f "$WF_FILE" ]; then
   WF_JSON='{"configured":true,"error":"workflows.json is not valid: expected an object with a checks array"}'
 fi
+
+# --- Surfaces -------------------------------------------------------------
+# Where this scan is running, and what a cloud session of this project would be
+# missing. A cloud session starts from a fresh clone: it gets what is committed
+# and pushed, and nothing from the user's home directory. See
+# references/surfaces.md.
+#
+# Only NAMES are read from the user's own config files. Values there can hold
+# credentials and never leave those files.
+IN_CLOUD=false
+[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && IN_CLOUD=true
+REMOTE_CONTROL=false
+[ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && REMOTE_CONTROL=true
+HOST_NAME="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+
+# Claude config present in the folder that a clone would not contain.
+NOT_COMMITTED=""
+for rel in CLAUDE.md AGENTS.md .mcp.json .claude/settings.json \
+           .claude/rules .claude/skills .claude/agents .claude/commands; do
+  [ -e "$DIR/$rel" ] || continue
+  if [ "$IS_REPO" != true ] \
+     || [ -z "$(git -C "$DIR" ls-files -- "$rel" 2>/dev/null | head -1)" ]; then
+    NOT_COMMITTED="${NOT_COMMITTED}${rel}"$'\n'
+  fi
+done
+
+UNPUSHED=0
+if [ "$IS_REPO" = true ]; then
+  UNPUSHED="$(git -C "$DIR" rev-list --count HEAD --not --remotes 2>/dev/null || echo 0)"
+fi
+
+USER_JSON="${PROJECT_OPTIMIZER_CLAUDE_JSON:-${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json}"
+USER_MCP="[]"
+if [ -f "$USER_JSON" ]; then
+  USER_MCP="$(jq -c --arg p "$DIR" \
+    '[(.mcpServers // {} | keys[]), (.projects[$p].mcpServers // {} | keys[])] | unique' \
+    "$USER_JSON" 2>/dev/null || echo '[]')"
+  [ -n "$USER_MCP" ] || USER_MCP="[]"
+fi
+PROJECT_MCP="[]"
+if [ -f "$DIR/.mcp.json" ]; then
+  PROJECT_MCP="$(jq -c '.mcpServers // {} | keys' "$DIR/.mcp.json" 2>/dev/null || echo '[]')"
+  [ -n "$PROJECT_MCP" ] || PROJECT_MCP="[]"
+fi
+
+USER_SETTINGS="${PROJECT_OPTIMIZER_USER_SETTINGS:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}"
+USER_PLUGINS="[]"
+if [ -f "$USER_SETTINGS" ]; then
+  PROJ_SETTINGS="$DIR/.claude/settings.json"
+  [ -f "$PROJ_SETTINGS" ] && jq empty "$PROJ_SETTINGS" >/dev/null 2>&1 || PROJ_SETTINGS=""
+  if [ -n "$PROJ_SETTINGS" ]; then
+    USER_PLUGINS="$(jq -c --slurpfile proj "$PROJ_SETTINGS" \
+      '[(.enabledPlugins // {}) | to_entries[] | select(.value == true) | .key]
+       - [($proj[0].enabledPlugins // {}) | to_entries[] | select(.value == true) | .key]' \
+      "$USER_SETTINGS" 2>/dev/null || echo '[]')"
+  else
+    USER_PLUGINS="$(jq -c '[(.enabledPlugins // {}) | to_entries[] | select(.value == true) | .key]' \
+      "$USER_SETTINGS" 2>/dev/null || echo '[]')"
+  fi
+  [ -n "$USER_PLUGINS" ] || USER_PLUGINS="[]"
+fi
+
+SURFACE_JSON="$(jq -n \
+  --argjson cloud "$IN_CLOUD" --argjson rc "$REMOTE_CONTROL" --arg host "$HOST_NAME" \
+  --argjson hasRemote "$([ -n "$REMOTE" ] && echo true || echo false)" \
+  --argjson unpushed "${UNPUSHED:-0}" \
+  --argjson notCommitted "$(printf '%s' "$NOT_COMMITTED" | lines_to_json)" \
+  --argjson localSettings "$(has .claude/settings.local.json)" \
+  --argjson localMd "$(has CLAUDE.local.md)" \
+  --argjson userMcp "$USER_MCP" --argjson projectMcp "$PROJECT_MCP" \
+  --argjson userPlugins "$USER_PLUGINS" \
+  '{current: {cloud:$cloud, remoteControl:$rc, host:$host},
+    cloud: {hasRemote:$hasRemote, unpushedCommits:$unpushed,
+            notCommitted:$notCommitted,
+            localOnly:{settingsLocal:$localSettings, claudeLocalMd:$localMd},
+            projectMcpServers:$projectMcp,
+            userOnlyMcpServers:($userMcp - $projectMcp),
+            userOnlyPlugins:$userPlugins}}' 2>/dev/null)"
+[ -n "$SURFACE_JSON" ] || SURFACE_JSON='{"error":"could not evaluate surfaces"}'
 
 # --- Emit -----------------------------------------------------------------
 jq -n \
@@ -470,6 +608,16 @@ jq -n \
   --argjson hasDataDir "$HAS_DATA_DIR" \
   --argjson hasClaudeMd "$(has CLAUDE.md)" \
   --argjson claudeMdBytes "${CLAUDE_MD_BYTES:-0}" \
+  --argjson hasAgentsMd "$(has AGENTS.md)" \
+  --argjson agentsMdBytes "${AGENTS_MD_BYTES:-0}" \
+  --argjson claudeImports "$(printf '%s' "$CLAUDE_IMPORTS" | lines_to_json)" \
+  --argjson instructionBytes "${INSTRUCTION_BYTES:-0}" \
+  --argjson hasClaudeLocalMd "$(has CLAUDE.local.md)" \
+  --argjson hasLocalSettings "$(has .claude/settings.local.json)" \
+  --argjson rules "${RULES_COUNT:-0}" \
+  --argjson projectSkills "${PROJECT_SKILLS:-0}" \
+  --argjson projectAgents "${PROJECT_AGENTS:-0}" \
+  --argjson projectCommands "${PROJECT_COMMANDS:-0}" \
   --argjson hasClaudeDir "$(has .claude)" \
   --argjson hasProjectSettings "$(has .claude/settings.json)" \
   --argjson hasMcpJson "$(has .mcp.json)" \
@@ -486,6 +634,7 @@ jq -n \
   --argjson largeTracked "$(printf '%s\n' "$LARGE" | lines_to_json)" \
   --argjson github "$GH_JSON" \
   --argjson workflows "$WF_JSON" \
+  --argjson surfaces "$SURFACE_JSON" \
   '{
     project: {path:$path, name:$name},
     git: {isRepo:$isRepo, remote:$remote, owner:$ghOwner, repo:$ghRepo,
@@ -495,8 +644,13 @@ jq -n \
     stack: {detected:$stack, packageManager:$pkgManager, frameworks:$frameworks,
             hasBin:$hasBin, hasDataDir:$hasDataDir},
     claude: {hasClaudeMd:$hasClaudeMd, claudeMdBytes:$claudeMdBytes,
+             hasAgentsMd:$hasAgentsMd, agentsMdBytes:$agentsMdBytes,
+             claudeMdImports:$claudeImports, instructionBytes:$instructionBytes,
+             hasClaudeLocalMd:$hasClaudeLocalMd,
              hasClaudeDir:$hasClaudeDir, hasProjectSettings:$hasProjectSettings,
-             hasMcpJson:$hasMcpJson},
+             hasLocalSettings:$hasLocalSettings, hasMcpJson:$hasMcpJson,
+             rules:$rules, projectSkills:$projectSkills,
+             projectAgents:$projectAgents, projectCommands:$projectCommands},
     layout: {hasReadme:$hasReadme, hasLicense:$hasLicense, hasSrc:$hasSrc,
              hasTests:$hasTests, hasDocs:$hasDocs,
              rootFileCount:$rootFileCount, rootFiles:$rootFiles,
@@ -505,7 +659,8 @@ jq -n \
              contentFiles:$contentFiles, docFiles:$docFiles,
              sourceFiles:$sourceFiles},
     github: $github,
-    workflows: $workflows
+    workflows: $workflows,
+    surfaces: $surfaces
   }'
 
 exit 0
