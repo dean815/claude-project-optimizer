@@ -22,13 +22,22 @@ PO_RECORDS="${PO_HOME}/records"
 # shellcheck disable=SC2034  # read by the scripts that source this file
 PO_LEGACY="${PO_HOME}/registry.json"
 
-# This machine's name, as recorded against "onboarding was applied here".
+# This machine's name, as recorded against "onboarding was applied here". It
+# must stay the same for as long as the machine does. On macOS the host name
+# comes from the network and changes with it: a DHCP server or a hotspot can
+# rename the machine mid-session, and its own records then stop matching it.
+# So macOS uses the local host name set in System Settings, which does not
+# change on its own. Elsewhere the host name is stable.
 po_host() {
+  local h=""
   if [ -n "${PROJECT_OPTIMIZER_HOST:-}" ]; then
-    printf '%s' "$PROJECT_OPTIMIZER_HOST"
-  else
-    hostname -s 2>/dev/null || hostname 2>/dev/null || printf 'unknown'
+    printf '%s' "$PROJECT_OPTIMIZER_HOST"; return
   fi
+  if command -v scutil >/dev/null 2>&1; then
+    h="$(scutil --get LocalHostName 2>/dev/null || true)"
+  fi
+  [ -n "$h" ] || h="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+  printf '%s' "${h:-unknown}"
 }
 
 # One spelling for a remote, so the ssh and https forms of a repo compare equal.

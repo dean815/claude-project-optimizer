@@ -518,7 +518,7 @@ IN_CLOUD=false
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && IN_CLOUD=true
 REMOTE_CONTROL=false
 [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && REMOTE_CONTROL=true
-HOST_NAME="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+HOST_NAME="$(po_host)"
 
 # Claude config present in the folder that a clone would not contain.
 NOT_COMMITTED=""

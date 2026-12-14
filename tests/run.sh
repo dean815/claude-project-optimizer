@@ -672,6 +672,22 @@ assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-c hook "$MC")" ] && echo true || ec
 assert "$(jqt "$(PROJECT_OPTIMIZER_HOST=mac-a reg get "$MA")" '.status == "optimized" and .appliedHere == true')" \
   "and leaves the project's status alone for the others"
 
+# A machine's name must not change with its network. On macOS the host name
+# comes from DHCP: a hotspot renamed one machine mid-session, and its own
+# records stopped recognising it as the machine that onboarded them.
+STUB="$TMP/stub-bin"; mkdir -p "$STUB"
+printf '#!/bin/sh\necho Stable-Name\n' > "$STUB/scutil"
+printf '#!/bin/sh\necho network-name\n' > "$STUB/hostname"
+chmod +x "$STUB/scutil" "$STUB/hostname"
+ph() { env -u PROJECT_OPTIMIZER_HOST PATH="$STUB:$PATH" bash -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh"; }
+assert "$([ "$(ph)" = "Stable-Name" ] && echo true || echo false)" \
+  "the machine name is the stable local host name, not the network one"
+printf '#!/bin/sh\nexit 1\n' > "$STUB/scutil"
+assert "$([ "$(ph)" = "network-name" ] && echo true || echo false)" \
+  "without a local host name, the host name is used"
+assert "$([ "$(PROJECT_OPTIMIZER_HOST=forced PATH="$STUB:$PATH" bash -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh")" = forced ] && echo true || echo false)" \
+  "PROJECT_OPTIMIZER_HOST overrides both"
+
 # A decline or a snooze is about the project, so it holds on every machine.
 DA="$HOOK_TMP/machine-a/not-a-project"; DB="$HOOK_TMP/machine-b/not-a-project"
 mkdir -p "$DA" "$DB"
