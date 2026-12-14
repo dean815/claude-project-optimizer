@@ -737,6 +737,73 @@ assert "$(jqt "$(reg get "$HOOK_TMP/broken-proj")" '.status == "declined"')" "an
 
 # --------------------------------------------------------------------------
 echo
+echo "[migration merges with records from another machine]"
+# A machine's old registry.json can meet records synced from another machine.
+# Keeping whichever arrived first lost the fact that this machine had onboarded
+# a project, so it was offered again there. mac-a wrote the records; mac-b
+# migrates its old file into them.
+MH="$TMP/merge-state"; MP="$HOOK_TMP/merge"; mkdir -p "$MH/records" "$MP"
+MPR="$(cd "$MP" && pwd)"
+mrec() { mkdir -p "$MP/$1"; printf '%s\n' "$2" > "$MH/records/$1.json"; }
+mrec newer-opt  '{"version":2,"name":"newer-opt","status":"optimized","updated":"2026-12-13T00:00:00Z","machines":{"mac-a":{"applied":true}}}'
+mrec snooze-opt '{"version":2,"name":"snooze-opt","status":"snoozed","snoozeUntil":4102444800,"updated":"2026-12-09T00:00:00Z","machines":{"mac-a":{"applied":false}}}'
+mrec both-opt   '{"version":2,"name":"both-opt","status":"optimized","updated":"2026-12-13T00:00:00Z","machines":{"mac-a":{"applied":true}}}'
+mrec newer-dec  '{"version":2,"name":"newer-dec","status":"declined","updated":"2026-12-13T00:00:00Z"}'
+mrec older-dec  '{"version":2,"name":"older-dec","status":"declined","updated":"2026-11-01T00:00:00Z"}'
+mrec opt-snooze '{"version":2,"name":"opt-snooze","status":"optimized","updated":"2026-12-13T00:00:00Z","machines":{"mac-a":{"applied":true}}}'
+mrec answers    '{"version":2,"name":"answers","status":"optimized","updated":"2026-12-13T00:00:00Z","answers":{"audience":"personal","primaryLocation":"this-machine"},"machines":{"mac-a":{"applied":true}}}'
+# Its own repository with no remote: inside this repo, git would report this
+# repo's remote and the merge would rightly add it.
+mkdir -p "$MP/same" && git -C "$MP/same" init -q
+mrec same "{\"version\":2,\"name\":\"same\",\"status\":\"declined\",\"updated\":\"2026-11-01T00:00:00Z\",\"machines\":{\"mac-b\":{\"applied\":false,\"path\":\"$MPR/same\"}}}"
+mkdir -p "$MP/new-here"
+leg() { printf '"%s/%s":{"status":"%s","updated":"%s","snoozeUntil":0%s}' "$MPR" "$1" "$2" "$3" "${4:-}"; }
+printf '{"version":1,"projects":{%s,%s,%s,%s,%s,%s,%s,%s,%s}}\n' \
+  "$(leg newer-opt declined 2026-11-01T00:00:00Z)" \
+  "$(leg snooze-opt optimized 2026-11-28T00:00:00Z)" \
+  "$(leg both-opt optimized 2026-11-28T00:00:00Z)" \
+  "$(leg newer-dec optimized 2026-11-01T00:00:00Z)" \
+  "$(leg older-dec optimized 2026-12-01T00:00:00Z)" \
+  "$(leg opt-snooze snoozed 2026-12-01T00:00:00Z)" \
+  "$(leg answers optimized 2026-11-28T00:00:00Z ',"answers":{"audience":"public","visibility":"private"}')" \
+  "$(leg same declined 2026-11-01T00:00:00Z)" \
+  "$(leg new-here optimized 2026-11-28T00:00:00Z ',"archetype":"library"')" > "$MH/registry.json"
+SAME_BEFORE="$(cksum < "$MH/records/same.json")"
+mreg()  { PROJECT_OPTIMIZER_HOME="$MH" PROJECT_OPTIMIZER_HOST=mac-b bash "$ROOT/scripts/registry.sh" "$@"; }
+mget()  { mreg get "$MP/$1"; }
+mhook() { jq -n --arg c "$MP/$1" '{cwd: $c, source: "startup"}' \
+  | PROJECT_OPTIMIZER_HOME="$MH" PROJECT_OPTIMIZER_HOST=mac-b bash "$ROOT/scripts/session-start.sh"; }
+mreg list >/dev/null 2>&1
+assert "$([ -f "$MH/registry.json.migrated" ] && [ ! -f "$MH/registry.json" ] && echo true || echo false)" \
+  "the old file is migrated once and kept under a new name"
+assert "$(jqt "$(mget newer-opt)" '.status == "optimized" and .appliedHere == false and .appliedElsewhere == ["mac-a"]')" \
+  "a newer onboarding elsewhere beats an older decline here"
+assert "$(jqt "$(mget snooze-opt)" '.status == "optimized" and .appliedHere == true and .snoozeUntil == 0')" \
+  "an onboarding here beats a snooze from the other machine"
+assert "$(jqt "$(mget both-opt)" '.appliedHere == true and .appliedElsewhere == ["mac-a"]')" \
+  "a project onboarded on both machines is marked applied on both"
+assert "$(jqt "$(mget newer-dec)" '.status == "declined" and .appliedHere == true')" \
+  "a newer decline is kept over an older onboarding, which is still recorded"
+assert "$(jqt "$(mget older-dec)" '.status == "optimized"')" "a newer onboarding replaces an older decline"
+assert "$(jqt "$(mget opt-snooze)" '.status == "optimized" and .appliedHere == false')" \
+  "a snooze never replaces an onboarding"
+assert "$(jqt "$(mget answers)" '.answers == {"audience":"personal","primaryLocation":"this-machine","visibility":"private"}')" \
+  "answers merge, and the record's own answers win"
+assert "$(jqt "$(mget new-here)" '.status == "optimized" and .archetype == "library" and .appliedHere == true')" \
+  "an entry with no record yet becomes a record"
+assert "$([ "$SAME_BEFORE" = "$(cksum < "$MH/records/same.json")" ] && echo true || echo false)" \
+  "a record the merge would not change is not rewritten"
+assert "$([ -z "$(mhook snooze-opt)$(mhook newer-dec)$(mhook both-opt)" ] && echo true || echo false)" \
+  "after the merge, a project this machine onboarded or declined stays silent"
+assert "$(mhook opt-snooze | grep -q 'another machine (mac-a)' && echo true || echo false)" \
+  "a project onboarded only on the other machine gets its one offer"
+# A file-sync conflict copy is never read as a record, and is not listed as one.
+cp "$MH/records/both-opt.json" "$MH/records/both-opt.sync-conflict-20261213-120000-ABCDEFG.json"
+assert "$([ "$(mreg list | grep -c '/both-opt$')" -eq 1 ] && echo true || echo false)" \
+  "a sync conflict copy is not listed as a second record"
+
+# --------------------------------------------------------------------------
+echo
 echo "[public repo hygiene]"
 # This repository is public and has to work for anyone who installs it. These
 # catch the obvious ways one person's details get back in.

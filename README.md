@@ -185,6 +185,13 @@ shares one record wherever the folder sits on each. To share records, sync the
 state directory with whatever you already use, or point `PROJECT_OPTIMIZER_HOME`
 at a folder that syncs. The plugin does no syncing of its own.
 
+Sync the `records/` folder: one small file per project, each written atomically.
+With Syncthing, give that folder an `.stignore` containing `*.json.*`, so the
+temporary files from those writes stay on the machine that made them. If two
+machines change one record at the same moment, Syncthing keeps the other version
+as a `*.sync-conflict-*` file; the plugin only reads the record without that
+suffix.
+
 - A project onboarded on one machine gets **one** offer on the other. Onboarding
   there loads the first machine's choices and applies only the per-machine parts.
 - A decline or a snooze applies to the project, on every machine.
@@ -192,7 +199,11 @@ at a folder that syncs. The plugin does no syncing of its own.
 - Without sync, each machine simply keeps its own records and asks once.
 
 A `registry.json` from a version before 0.6.0 is moved into records the first
-time a skill writes, and kept as `registry.json.migrated`.
+time a skill reads or writes a record, and kept as `registry.json.migrated`.
+When a record for the same project already exists, for example one synced from
+another machine, the two are merged: a machine that onboarded the project is
+marked as applied, an onboarding or a decline beats a snooze, and between an
+onboarding and a decline the newer one wins.
 
 Statuses: `optimized` (done), `declined` (never ask again), `snoozed` (ask again
 after `snoozeUntil`). Writes are atomic, and an unreadable record is set aside

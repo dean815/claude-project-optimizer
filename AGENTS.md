@@ -53,6 +53,10 @@ breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in ea
   there survives. `fork` (`/branch`, `--fork-session`, backgrounding a chat) is not
   a new session. Neither can be triggered headlessly; `tests/run.sh` feeds the
   hook both directly.
+- **Records may be synced between machines by the user's own file-sync tool.**
+  Several machines can write the same records folder. Keep every write atomic,
+  never rewrite a record whose content would not change, and merge rather than
+  overwrite when two machines' decisions meet (see `migrate_legacy`).
 - **The scan's read of which agents were used is an opinion.** `agents.likelyUsed`
   comes from each agent's own session history and commit co-author lines, which
   are per machine and incomplete. It may inform a plan and must never decide one.

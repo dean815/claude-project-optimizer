@@ -233,11 +233,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<archived-path>" declined
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/registry.sh" set "<archive-root>" declined
 ```
 
-Register **both**. A record goes by folder name, so declining the archived path
-also covers the original location if the directory is ever recreated there, and
-every other machine that shares the record. The archive root is a different
-folder name and needs its own entry: it covers `cd`-ing there directly. It does
-not cover the projects beneath it.
+Register **both**. A record goes by folder name, which is why the archived
+working directory keeps the project's own name (see the layout in
+`archive-tiers.md`). Declining it then also covers the original location if the
+directory is ever recreated there, and every other machine that shares the
+records. Never decline a working directory with a generic name such as `repo`:
+the record would not cover the project and would silence other folders of that
+name. The archive root is a different folder name and needs its own entry: it
+covers `cd`-ing there directly. It does not cover the projects beneath it.
 
 **Outside registrations come from the scan.** In its `workflows` block, a check
 with `pass: true` and a `reads` value means the project is recorded in the file
