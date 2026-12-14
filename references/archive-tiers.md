@@ -172,21 +172,28 @@ follow from it:
 **Being outside `~/claude` does not stop the SessionStart hook.** The hook fires
 in any directory that is not in its noise list, wherever it sits. Moving a
 project to an archive root therefore re-arms the offer at the new path unless it
-is registered. Record both:
+is recorded.
+
+A record goes by folder name, so the archived working directory keeps the
+project's own name. Then record two things:
 
 ```bash
-registry.sh set "<original-path>" declined     # if the directory is recreated
-registry.sh set "<archived-path>" declined     # the new location
+registry.sh set "<archived-path>" declined     # the project, under its own name
 registry.sh set "<archive-root>" declined      # once, covers cd-ing to the root
 ```
 
-The hook matches exact paths, not prefixes, so registering the archive root does
-not cover the projects beneath it — each archived project needs its own entry.
+The first also covers the original location if the directory is ever recreated
+there, and every machine that shares the records. The second covers the root
+itself, not the projects beneath it.
 
 Suggested layout, keeping each project's two halves together:
 
 ```
 ~/claude-archive/<project>/
-├── repo/       # the working directory
+├── <project>/  # the working directory, under its own name
 └── history/    # the conversation transcripts
 ```
+
+Never give the working directory a generic name such as `repo`. Its record would
+be named `repo`: it would not cover the project, and it would silence the offer
+in other folders that happen to share the name.

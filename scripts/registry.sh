@@ -50,8 +50,20 @@ read_record() {
   fi
 }
 
-# Versions before 0.6.0 kept one registry.json keyed by absolute path. Move each
-# entry into its own record, once, and keep the old file under a new name.
+# Versions before 0.6.0 kept one registry.json per machine, keyed by absolute
+# path. Move each entry into its project's record, once, and keep the old file
+# under a new name.
+#
+# The record may already exist: written on this machine, or synced from another
+# machine that shares the state folder. Merge instead of choosing one, so
+# neither machine's history is lost:
+#   - a machine whose old entry says it onboarded the project is marked as
+#     applied there, whatever else is decided
+#   - an onboarding or a decline beats a snooze, which only deferred an offer
+#   - between an onboarding and a decline, the newer one wins
+#   - answers merge, and the record's own answers win
+# A record whose content would not change is left alone, so a synced state
+# folder does not churn.
 migrate_legacy() {
   [ -f "$PO_LEGACY" ] || return 0
   jq -e '(.projects | type) == "object"' "$PO_LEGACY" >/dev/null 2>&1 || {
@@ -63,14 +75,33 @@ migrate_legacy() {
     entry="$(jq -c --arg p "$path" '.projects[$p]' "$PO_LEGACY" 2>/dev/null)" || continue
     file="$(po_record_file "$path")"
     cur="$(read_record "$file")"
-    # A record that already exists wins: it is newer than anything migrated.
-    [ "$cur" = "{}" ] || continue
-    merged="$(jq -n --argjson e "$entry" --arg name "$(basename "$path")" \
-      --arg remote "$(po_remote_of "$path")" --arg host "$host" --arg path "$path" \
-      '{version: 2, name: $name, remote: $remote}
-       + ($e | {status, updated, snoozeUntil, archetype, answers} | with_entries(select(.value != null)))
-       + {machines: {($host): {path: $path, applied: ($e.status == "optimized"),
-                               at: ($e.updated // "")}}}' 2>/dev/null)" || continue
+    merged="$(jq -n --argjson cur "$cur" --argjson e "$entry" \
+      --arg name "$(basename "$path")" --arg remote "$(po_remote_of "$path")" \
+      --arg host "$host" --arg path "$path" '
+      def weight($s): if $s == "optimized" or $s == "declined" then 2
+                      elif $s == "snoozed" then 1 else 0 end;
+      ($e | {status, updated, snoozeUntil, archetype, answers}
+          | with_entries(select(.value != null))) as $old
+      | ($cur.status // "") as $cs | ($old.status // "") as $os
+      | (if weight($os) != weight($cs) then weight($os) > weight($cs)
+         elif weight($os) == 2 and $os != $cs then ($old.updated // "") > ($cur.updated // "")
+         else false end) as $takeOld
+      | {version: 2, name: $name}
+        + (if $remote == "" then {} else {remote: $remote} end)
+        + $cur
+        + (if $takeOld then ($old | {status, updated, snoozeUntil}
+                                  | with_entries(select(.value != null))) else {} end)
+        + (if $cur.archetype == null and $old.archetype != null
+           then {archetype: $old.archetype} else {} end)
+        + (if ($old.answers // {}) == {} then {}
+           else {answers: (($old.answers // {}) + ($cur.answers // {}))} end)
+      | .machines[$host] = ((.machines[$host] // {applied: false}) + {path: $path}
+          + (if $os == "optimized" then {applied: true, at: ($old.updated // "")} else {} end))
+      ' 2>/dev/null)" || continue
+    [ -n "$merged" ] || continue
+    if [ "$(printf '%s' "$merged" | jq -S -c . 2>/dev/null)" = "$(printf '%s' "$cur" | jq -S -c . 2>/dev/null)" ]; then
+      continue
+    fi
     write_record "$file" "$merged"
   done < <(jq -r '.projects | keys[]' "$PO_LEGACY" 2>/dev/null)
   mv "$PO_LEGACY" "${PO_LEGACY}.migrated" 2>/dev/null || true
@@ -223,7 +254,9 @@ case "$CMD" in
     ensure_state
     # status, archetype, machines it was applied on, then this machine's path
     # (or the project name when it has never been seen here).
-    find "$PO_RECORDS" -maxdepth 1 -type f -name '*.json' 2>/dev/null | sort \
+    # A file-sync tool keeps a conflict copy when two machines change one record
+    # at once. It is never read as a record, so it is not listed as one.
+    find "$PO_RECORDS" -maxdepth 1 -type f -name '*.json' ! -name '*.sync-conflict-*' 2>/dev/null | sort \
       | while IFS= read -r f; do
           jq -r --arg host "$HOST" \
             'select(type == "object")
