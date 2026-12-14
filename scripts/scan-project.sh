@@ -659,7 +659,7 @@ AGENTS_JSON="$(jq -n \
    {
     # How the instruction files are arranged for more than one agent.
     #   shared       AGENTS.md is the source and CLAUDE.md imports it
-    #   agents-only  AGENTS.md alone: Claude Code does not read it yet
+    #   agents-only  AGENTS.md alone: Claude Code reads it only in some sessions
     #   claude-only  CLAUDE.md alone: other agents have nothing to read
     #   split        both hold their own text and can drift apart
     #   none         no instruction file
