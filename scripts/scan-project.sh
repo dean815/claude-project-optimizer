@@ -585,6 +585,102 @@ SURFACE_JSON="$(jq -n \
             userOnlyPlugins:$userPlugins}}' 2>/dev/null)"
 [ -n "$SURFACE_JSON" ] || SURFACE_JSON='{"error":"could not evaluate surfaces"}'
 
+# --- Coding agents --------------------------------------------------------
+# A project is set up for several coding agents by default. This block reports
+# how its instruction files are laid out for that, and gives a best-effort read
+# of which agents have actually worked here. That read is an opinion for the
+# plan to mention; it never decides what gets proposed. See references/agents.md.
+#
+# Each agent's own history store is read for one thing only: whether a session
+# was recorded with this directory as its working directory.
+GEMINI_MD_BYTES=0
+[ -f "$DIR/GEMINI.md" ] && GEMINI_MD_BYTES="$(file_bytes "$DIR/GEMINI.md")"
+# Text in CLAUDE.md beyond its import lines: what would stay Claude-only.
+CLAUDE_OWN_BYTES=0
+if [ -f "$DIR/CLAUDE.md" ]; then
+  CLAUDE_OWN_BYTES="$(grep -vE '^[[:space:]]*(@[A-Za-z0-9._/-]+[[:space:]]*)*$' "$DIR/CLAUDE.md" 2>/dev/null | wc -c | tr -d ' ')"
+fi
+IMPORTS_AGENTS=false
+printf '%s' "$CLAUDE_IMPORTS" | grep -qx 'AGENTS.md' && IMPORTS_AGENTS=true
+
+AG_CLAUDE_DIR="${PROJECT_OPTIMIZER_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
+AG_CODEX_DIR="${PROJECT_OPTIMIZER_CODEX_DIR:-${CODEX_HOME:-${HOME}/.codex}}"
+AG_GEMINI_DIR="${PROJECT_OPTIMIZER_GEMINI_DIR:-${HOME}/.gemini}"
+
+SIGNS_CLAUDE=""; SIGNS_CODEX=""; SIGNS_AGY=""
+sign() { eval "$1=\"\${$1}\$2\"\$'\\n'"; }   # sign <VAR> <fixed text>
+
+# In the project: files only that agent reads or writes.
+for rel in CLAUDE.md CLAUDE.local.md .claude; do
+  [ -e "$DIR/$rel" ] && sign SIGNS_CLAUDE "$rel"
+done
+for rel in .codex AGENTS.override.md; do
+  [ -e "$DIR/$rel" ] && sign SIGNS_CODEX "$rel"
+done
+for rel in GEMINI.md .gemini .agents/rules .agent/rules .agents/rules.json; do
+  [ -e "$DIR/$rel" ] && sign SIGNS_AGY "$rel"
+done
+
+# In each agent's own history.
+ENC_DIR="$(printf '%s' "$DIR" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+if [ -n "$(find "$AG_CLAUDE_DIR/projects/$ENC_DIR" -maxdepth 1 -name '*.jsonl' 2>/dev/null | head -1)" ]; then
+  sign SIGNS_CLAUDE "session history"
+fi
+CODEX_SESSIONS=0
+if [ -d "$AG_CODEX_DIR/sessions" ]; then
+  while IFS= read -r sf; do
+    [ -n "$sf" ] || continue
+    scwd="$(head -1 "$sf" 2>/dev/null | jq -r '.payload.cwd // .cwd // empty' 2>/dev/null || true)"
+    case "$scwd" in "$DIR"|"$DIR"/*) CODEX_SESSIONS=$(( CODEX_SESSIONS + 1 )) ;; esac
+  done < <(find "$AG_CODEX_DIR/sessions" -type f -name '*.jsonl' 2>/dev/null | sort -r | head -500)
+fi
+[ "$CODEX_SESSIONS" -gt 0 ] && sign SIGNS_CODEX "session history"
+if [ -f "$AG_GEMINI_DIR/projects.json" ] \
+   && jq -e --arg p "$DIR" '(.projects // {}) | has($p)' "$AG_GEMINI_DIR/projects.json" >/dev/null 2>&1; then
+  sign SIGNS_AGY "session history"
+fi
+
+# In the commit log: agents sign their commits with a co-author line.
+if [ "$IS_REPO" = true ]; then
+  TRAILERS="$(git -C "$DIR" log -300 --format=%b 2>/dev/null | grep -iE '^co-authored-by:' || true)"
+  printf '%s' "$TRAILERS" | grep -qiE 'claude'             && sign SIGNS_CLAUDE "commit co-author"
+  printf '%s' "$TRAILERS" | grep -qiE 'codex'              && sign SIGNS_CODEX "commit co-author"
+  printf '%s' "$TRAILERS" | grep -qiE 'antigravity|gemini' && sign SIGNS_AGY "commit co-author"
+fi
+
+AGENTS_JSON="$(jq -n \
+  --argjson agentsMd "${AGENTS_MD_BYTES:-0}" --argjson claudeMd "${CLAUDE_MD_BYTES:-0}" \
+  --argjson claudeOwn "${CLAUDE_OWN_BYTES:-0}" --argjson geminiMd "${GEMINI_MD_BYTES:-0}" \
+  --argjson importsAgents "$IMPORTS_AGENTS" \
+  --argjson sClaude "$(printf '%s' "$SIGNS_CLAUDE" | lines_to_json)" \
+  --argjson sCodex "$(printf '%s' "$SIGNS_CODEX" | lines_to_json)" \
+  --argjson sAgy "$(printf '%s' "$SIGNS_AGY" | lines_to_json)" \
+  'def used($s): ($s | map(select(. == "session history" or . == "commit co-author")) | length) > 0;
+   {
+    # How the instruction files are arranged for more than one agent.
+    #   shared       AGENTS.md is the source and CLAUDE.md imports it
+    #   agents-only  AGENTS.md alone: Claude Code does not read it yet
+    #   claude-only  CLAUDE.md alone: other agents have nothing to read
+    #   split        both hold their own text and can drift apart
+    #   none         no instruction file
+    layout: (if $agentsMd > 0 and $claudeMd > 0 and $importsAgents then "shared"
+             elif $agentsMd > 0 and $claudeMd > 0 then "split"
+             elif $agentsMd > 0 then "agents-only"
+             elif $claudeMd > 0 then "claude-only"
+             else "none" end),
+    files: {agentsMdBytes:$agentsMd, claudeMdBytes:$claudeMd,
+            claudeOwnBytes:$claudeOwn, geminiMdBytes:$geminiMd},
+    signs: {claude:$sClaude, codex:$sCodex, antigravity:$sAgy},
+    # true: a session or a signed commit was found. false: nothing was found,
+    # which is not proof. Files alone show setup, not use.
+    likelyUsed: {claude: used($sClaude), codex: used($sCodex), antigravity: used($sAgy)},
+    warnings: [
+      (if $agentsMd > 32768 then "AGENTS.md is over 32 KiB: Codex stops reading project instructions at that size by default" else empty end),
+      (if $geminiMd > 0 and $agentsMd > 0 then "GEMINI.md and AGENTS.md both exist: Antigravity loads both, so text repeated in each is loaded twice" else empty end)
+    ]
+   }' 2>/dev/null)"
+[ -n "$AGENTS_JSON" ] || AGENTS_JSON='{"error":"could not evaluate agents"}'
+
 # --- Emit -----------------------------------------------------------------
 jq -n \
   --arg path "$DIR" \
@@ -635,6 +731,7 @@ jq -n \
   --argjson github "$GH_JSON" \
   --argjson workflows "$WF_JSON" \
   --argjson surfaces "$SURFACE_JSON" \
+  --argjson agents "$AGENTS_JSON" \
   '{
     project: {path:$path, name:$name},
     git: {isRepo:$isRepo, remote:$remote, owner:$ghOwner, repo:$ghRepo,
@@ -660,7 +757,8 @@ jq -n \
              sourceFiles:$sourceFiles},
     github: $github,
     workflows: $workflows,
-    surfaces: $surfaces
+    surfaces: $surfaces,
+    agents: $agents
   }'
 
 exit 0

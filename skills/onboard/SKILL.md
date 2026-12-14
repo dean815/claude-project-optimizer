@@ -1,16 +1,16 @@
 ---
 name: onboard
 description: This skill should be used when the user asks to "onboard this project", "onboard this repo", "optimize this project", "set up this project for Claude", "run project onboarding", "get this repo properly configured", or accepts the first-session onboarding offer emitted by the project-optimizer SessionStart hook. Scans the project, interviews only about what cannot be detected, then proposes a plan covering plugin/MCP scoping, CLAUDE.md, directory organization, GitHub configuration, and the user's own checklist of standing workflows. Use the audit skill instead when the user only wants a report and no changes.
-argument-hint: "[path] [--area plugins|claude-md|layout|github|surfaces] [--plan-only]"
+argument-hint: "[path] [--area plugins|claude-md|layout|github|agents|surfaces] [--plan-only]"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, AskUserQuestion, Skill
 ---
 
 # Project Onboarding
 
-Bring a project directory to a well-configured baseline across six areas: which
+Bring a project directory to a well-configured baseline across seven areas: which
 plugins and MCP servers load, instruction-file quality, directory organization,
-GitHub configuration, every surface the project is used from, and the user's own
-standing workflows.
+GitHub configuration, the coding agents that work on it, every surface it is used
+from, and the user's own standing workflows.
 
 **The governing rule: propose a complete plan, change nothing until the user
 approves it.** No file is written, no `gh` mutation is issued, and no registry
@@ -90,7 +90,7 @@ and many of those are not projects at all:
 | `experiment` | Few commits, no README, no remote, scratch-shaped name | Smallest useful change set, or `skip` with a snooze. |
 
 In each case say plainly why the full workflow does not apply. Do not assemble a
-six-area plan whose items are mostly "not applicable" — that wastes the user's
+seven-area plan whose items are mostly "not applicable" — that wastes the user's
 review attention and makes the tool feel indiscriminate.
 
 Note that **absence of git is not itself a signal** of any of these. A directory
@@ -140,25 +140,33 @@ takes. Ask in this order, and skip any the scan or the record already settles:
    `surfaces.cloud.userOnlyMcpServers` and `userOnlyPlugins` this project depends
    on. Most are irrelevant; let the user pick.
 
+**Which agents** (see `${CLAUDE_PLUGIN_ROOT}/references/agents.md`)
+
+4. **Agents used so far** — which coding agents have actually worked on this
+   project: Claude Code, Codex, Antigravity, another. Allow several. Put the
+   scan's read first as the suggested answer, taken from `agents.likelyUsed` and
+   `agents.signs`, and say what it is based on. This is a question about history.
+   Every project is set up for several agents whatever the answer.
+
 **Who it is for**
 
-4. **Audience and lifespan** — throwaway experiment, personal tool, or something
+5. **Audience and lifespan** — throwaway experiment, personal tool, or something
    others will use. Drives GitHub rigor and how deep the instructions go.
-5. **Visibility** — stays private, or will be public. Decides whether license,
+6. **Visibility** — stays private, or will be public. Decides whether license,
    topics, README quality and secret scanning matter. Skip when the repo is
    already public.
 
 **How it is set up**
 
-6. **Shared or personal config** — should Claude settings for this project be
+7. **Shared or personal config** — should Claude settings for this project be
    committed, so collaborators, other machines and cloud sessions get them, or
    kept in local files only. Skip for a private single-surface project: local.
-7. **Credentials** — which environment variables or secrets the project needs,
+8. **Credentials** — which environment variables or secrets the project needs,
    and where they are kept. Names only. Never ask for, repeat or write a value.
-8. **Off limits** — files or areas Claude must leave alone, and why.
-9. **Each optional standing-workflow check** that applies and has not passed. One
+9. **Off limits** — files or areas Claude must leave alone, and why.
+10. **Each optional standing-workflow check** that applies and has not passed. One
    question per check, using the check's `title`.
-10. **Archetype** — only when the scan's signals conflict.
+11. **Archetype** — only when the scan's signals conflict.
 
 Never worth asking: the language, package manager, test runner, whether
 instruction files exist, whether there is a remote. The scan knows all of these.
@@ -179,6 +187,7 @@ Use these keys so every run and every machine reads them the same way:
 | `primaryLocation` | `this-machine`, `other-machine`, `cloud`, `several` |
 | `primaryHost` | The machine's name, when the primary location is a machine |
 | `surfaces` | Any of `second-machine`, `cloud`, `scheduled`, `agent-runner` |
+| `agentsUsed` | Any of `claude`, `codex`, `antigravity`, or another agent's name |
 | `audience` | `experiment`, `personal`, `shared`, `public` |
 | `visibility` | `private`, `public` |
 | `config` | `shared`, `personal` |
@@ -199,7 +208,7 @@ only `set` does that, in step 7.
 
 ### 4. Build the plan
 
-Compose proposed changes across the six areas. Consult the references rather than
+Compose proposed changes across the seven areas. Consult the references rather than
 improvising:
 
 | Area | Reference (under `${CLAUDE_PLUGIN_ROOT}/references/`) | Produces |
@@ -208,8 +217,25 @@ improvising:
 | CLAUDE.md | `claude-md-template.md` | `CLAUDE.md` |
 | Layout | `layout-checks.md` | Moves, additions, `.gitignore` edits |
 | GitHub | `github-checklist.md` | `gh` commands, `.github/` files |
+| Agents | `agents.md` | `AGENTS.md`, a `CLAUDE.md` that imports it |
 | Surfaces | `surfaces.md` | Commits of shared config, `.mcp.json` entries, a list of what to add to the cloud environment |
 | Standing workflows | `workflows.md` | whatever each failing check's `fix` describes |
+
+**Set up for several agents, and never at one agent's expense.** Follow
+`agents.md`. Take `agents.layout` from the scan and propose what its table gives
+for that layout. Two rules govern this area and outrank convenience:
+
+- **Additive only.** The agent already in use must load the same instructions
+  after the change as before. For a `CLAUDE.md` with real text, move only
+  agent-neutral sections to `AGENTS.md`, word for word, keep Claude-only sections
+  in `CLAUDE.md` under the import line, show both files in full, and say that
+  Claude Code loads the same text as before.
+- **One folder.** Never propose a separate copy of the project per agent.
+
+State the scan's read of which agents have been used as one sentence in the plan.
+It is an opinion and changes nothing that is proposed. When the project has not
+been opened in Claude Code (`agentsUsed` without `claude`), leave plugin scoping
+and Claude settings out, and say they will be offered the first time it is.
 
 **Build for every surface the user named.** The answers from step 3 change the plan:
 
@@ -254,6 +280,11 @@ enabled for this project and from which scope, and `claude plugin details <name>
 gives a plugin's cost in every session. Base every toggle on those, following
 `plugin-scoping.md`. This plugin names no plugins of its own. When the commands
 cannot be run, propose no plugin changes and say so.
+
+**A project with instructions is documented, whichever file holds them.** With
+`agents.layout` of `agents-only`, the project has an `AGENTS.md` and no
+`CLAUDE.md`. Do not report a missing `CLAUDE.md` as a gap or write one from the
+template: propose the one-line import.
 
 **Judge the instruction files as a set.** `claude.instructionBytes` is the size of
 `CLAUDE.md` plus the files it imports plus a standalone `AGENTS.md`. A `CLAUDE.md`
@@ -356,6 +387,9 @@ follow-up worth doing later.
   categories with exact `gh` commands
 - **`${CLAUDE_PLUGIN_ROOT}/references/layout-checks.md`** — Concrete directory
   organization checks and what to propose for each finding
+- **`${CLAUDE_PLUGIN_ROOT}/references/agents.md`** — What each coding agent reads,
+  the shared layout to aim for, and how to reach it without weakening a working
+  setup
 - **`${CLAUDE_PLUGIN_ROOT}/references/surfaces.md`** — What each surface can see,
   what the scan reports about cloud readiness, and how to close the gaps
 - **`${CLAUDE_PLUGIN_ROOT}/references/workflows.md`** — The user's standing-workflow
