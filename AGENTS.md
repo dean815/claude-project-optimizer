@@ -53,6 +53,11 @@ breaks both — update the `${CLAUDE_PLUGIN_ROOT}/references/…` pointers in ea
   there survives. `fork` (`/branch`, `--fork-session`, backgrounding a chat) is not
   a new session. Neither can be triggered headlessly; `tests/run.sh` feeds the
   hook both directly.
+- **A machine's name must not come from the network.** On macOS, `hostname`
+  follows DHCP and reverse DNS, so a machine can be renamed mid-session (one was
+  renamed after a camera on its network), and its records then stop matching it.
+  `po_host` in `lib-record.sh` prefers `scutil --get LocalHostName`. Use `po_host`
+  for every machine name; never call `hostname` directly.
 - **Records may be synced between machines by the user's own file-sync tool.**
   Several machines can write the same records folder. Keep every write atomic,
   never rewrite a record whose content would not change, and merge rather than

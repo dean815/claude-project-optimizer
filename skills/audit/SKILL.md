@@ -64,7 +64,8 @@ than one coding agent (see `references/agents.md`).
 
 - `layout: shared` — nothing to report
 - `layout: agents-only` — **Polish**, not a Gap. The project is documented; say
-  that Claude Code will not read it until a one-line `CLAUDE.md` imports it
+  that Claude Code reads `AGENTS.md` by itself only in some sessions, and that a
+  one-line `CLAUDE.md` importing it makes that dependable
 - `layout: claude-only` — **Polish**. Other agents have nothing to read
 - `layout: split` — a **Gap**. Two files holding their own text drift apart
 - `layout: none` — a **Gap**. No instruction file at all

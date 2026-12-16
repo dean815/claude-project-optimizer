@@ -25,15 +25,28 @@ here, since these change.
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | Project instructions | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md`, `GEMINI.md` |
-| Reads `AGENTS.md` directly | No | Yes | Yes |
+| Reads `AGENTS.md` directly | Only when no `CLAUDE.md` or `CLAUDE.local.md` exists, and not in every session (see below) | Yes | Yes |
 | Pulls in another file | `@path` inlines it | No | `@path` links it, does not inline |
 | Extra rule files | `.claude/rules/*.md` | `AGENTS.override.md` | `.agents/rules/*.md` |
 | Nested instruction files | Loaded when working there | Loaded from root down to the working directory | Not loaded below the workspace folder |
 | Own settings folder | `.claude/` | `.codex/` | `.agents/` |
 | Size limit to know | None fixed; every line costs context | 32 KiB of project instructions by default | 20,000 tokens across always-on rules |
 
-`AGENTS.md` is the one file two of the three read natively, and Claude Code can
-import it. That makes it the shared source.
+`AGENTS.md` is the one file all three can read, which makes it the shared source.
+
+Claude Code's own reading of `AGENTS.md` is not dependable. Its documentation says
+it reads `AGENTS.md` from v2.1.277 on, but only while no `CLAUDE.md`,
+`.claude/CLAUDE.md` or `CLAUDE.local.md` exists in the working directory or above
+it, and some sessions cannot do it at all. In a headless test on v2.1.346 it did
+not happen. An `@AGENTS.md` import in `CLAUDE.md` works in every session, and
+Claude Code never loads an imported `AGENTS.md` twice. So the layout below always
+keeps the import. Two consequences worth knowing:
+
+- Adding a `CLAUDE.local.md` to a project that relies on Claude reading
+  `AGENTS.md` by itself stops it reading `AGENTS.md`. The import avoids this.
+- Where Claude does read `AGENTS.md` by itself, it also reads `AGENTS.md` files in
+  subfolders. A root `CLAUDE.md` turns that off. In a project with nested
+  `AGENTS.md` files, import those too, from the `CLAUDE.md` beside each one.
 
 ## The layout to aim for
 
@@ -78,7 +91,7 @@ sentence, and let the user correct it. It never changes what is proposed.
 | `layout` | Meaning | Proposal |
 |---|---|---|
 | `shared` | `AGENTS.md` is the source, `CLAUDE.md` imports it | Nothing. This is the target |
-| `agents-only` | `AGENTS.md` alone | **Add** a one-line `CLAUDE.md` containing `@AGENTS.md`. Claude Code then reads what the others read. Nothing else changes |
+| `agents-only` | `AGENTS.md` alone | **Add** a one-line `CLAUDE.md` containing `@AGENTS.md`. Claude Code then reads what the others read, in every session. Nothing else changes |
 | `claude-only` | `CLAUDE.md` alone | **Add** `AGENTS.md` and **edit** `CLAUDE.md`, as below |
 | `split` | Both hold their own text | Report the overlap. Propose one source, as below |
 | `none` | No instruction file | Write `AGENTS.md` from the template, plus the one-line `CLAUDE.md` |

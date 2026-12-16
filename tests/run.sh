@@ -201,9 +201,9 @@ WT="$HOOK_REPO/.claude/worktrees/scratch"
 git -C "$HOOK_REPO" worktree add -q "$WT" -b wt-test >/dev/null 2>&1
 OUT="$(echo "{\"cwd\":\"$WT\",\"source\":\"startup\"}" | bash "$ROOT/scripts/session-start.sh")"
 assert "$([ -n "$OUT" ] && echo true || echo false)" "hook fires in a linked worktree"
-assert "$(printf '%s' "$OUT" | grep -q "($HOOK_REPO)" && echo true || echo false)" \
+assert "$(grep -q "($HOOK_REPO)" <<<"$OUT" && echo true || echo false)" \
   "worktree offer names the parent repo path"
-assert "$(printf '%s' "$OUT" | grep -q "worktree ($WT)" && echo true || echo false)" \
+assert "$(grep -q "worktree ($WT)" <<<"$OUT" && echo true || echo false)" \
   "worktree offer says which worktree it came from"
 bash "$ROOT/scripts/registry.sh" set "$HOOK_REPO" declined >/dev/null
 OUT="$(echo "{\"cwd\":\"$WT\",\"source\":\"startup\"}" | bash "$ROOT/scripts/session-start.sh")"
@@ -217,7 +217,7 @@ grep -qiE 'already mid-task, stay silent' "$ROOT/scripts/session-start.sh" \
   && bad "offer text no longer tells the model to stay silent mid-task" \
   || ok "offer text no longer tells the model to stay silent mid-task"
 OUT="$(echo "{\"cwd\":\"$HOOK_REPO\",\"source\":\"startup\"}" | bash "$ROOT/scripts/session-start.sh")"
-assert "$(printf '%s' "$OUT" | grep -q 'handle that request first' && echo true || echo false)" \
+assert "$(grep -q 'handle that request first' <<<"$OUT" && echo true || echo false)" \
   "offer text defers to after the first request"
 
 # The offer must not hardcode a personal name or gendered pronouns.
@@ -274,9 +274,9 @@ assert "$([ "${UP:-0}" -gt 0 ] && [ "$NU" = "true" ] && echo true || echo false)
 printf 'SECRET=1\n' > "$AR/.env"
 printf 'SECRET=\n' > "$AR/.env.example"
 UTS="$(PF | jq -r '.untrackedSensitive | join(",")')"
-assert "$(printf '%s' "$UTS" | grep -q '^\.env$' && echo true || echo false)" \
+assert "$(grep -q '^\.env$' <<<"$UTS" && echo true || echo false)" \
   "untracked .env is flagged (got: ${UTS:-none})"
-assert "$(printf '%s' "$UTS" | grep -q 'example' && echo false || echo true)" \
+assert "$(grep -q 'example' <<<"$UTS" && echo false || echo true)" \
   ".env.example is not flagged as sensitive"
 
 # Stashes are invisible once a directory moves.
@@ -318,7 +318,7 @@ assert "$(printf '%s' "$A1" | jq -e '.memory.files == 1 and (.memory.dirs | leng
   "the project's memory folder is listed, another project's is not"
 assert "$(printf '%s' "$A1" | jq -e '.claudeConfig.count == 2 and (.claudeConfig.entries[0].mcpServers == ["local-db"])' >/dev/null 2>&1 && echo true || echo false)" \
   "the folder's config entries are reported, worktree included, by name"
-assert "$(printf '%s' "$A1" | grep -q 'sk-archive-secret' && echo false || echo true)" \
+assert "$(grep -q 'sk-archive-secret' <<<"$A1" && echo false || echo true)" \
   "no value from Claude's config reaches the preflight output"
 assert "$(printf '%s' "$A1" | jq -e '.runningSessions == []' >/dev/null 2>&1 && echo true || echo false)" \
   "no session is reported when none is running"
@@ -577,6 +577,16 @@ head -c 40000 /dev/zero | tr '\0' 'x' > "$AGP/AGENTS.md"; printf 'x\n' > "$AGP/G
 A="$(ascan "$AGP")"
 assert "$(jqt "$A" '(.warnings | length) == 2 and (.warnings[0] | test("32 KiB"))')" \
   "an oversized AGENTS.md and a GEMINI.md beside it are both warned about"
+# A long history hid its co-author lines: under pipefail, grep -q quit before
+# printf finished, the pipe failed, and a match read as no match. About 110 KB
+# of trailers is past any pipe buffer.
+BIGP="$TMP/big-history"; mkdir -p "$BIGP"; git -C "$BIGP" init -q
+BODY="$(for j in $(seq 1 15); do echo "Co-authored-by: Claude Helper Number $j <noreply@example.com>"; done)"
+for i in $(seq 1 120); do
+  git -C "$BIGP" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m "c$i" -m "$BODY"
+done
+assert "$(jqt "$(ascan "$BIGP")" '.likelyUsed.claude and (.signs.claude | index("commit co-author") != null)')" \
+  "a co-author line is found in a history too long for one pipe buffer"
 
 # --------------------------------------------------------------------------
 echo
@@ -602,7 +612,7 @@ assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyMcpServers == ["local-one", "min
   "user and folder-scoped MCP servers are listed, minus those the project declares"
 assert "$(jqt "$SSCAN" '.surfaces.cloud.userOnlyPlugins == ["only-mine@m"]')" \
   "plugins on for the user and not enabled by the project are listed"
-assert "$(printf '%s' "$SSCAN" | grep -q 'sk-do-not-leak' && echo false || echo true)" \
+assert "$(grep -q 'sk-do-not-leak' <<<"$SSCAN" && echo false || echo true)" \
   "no value from the user's config reaches the scan output, only names"
 assert "$(jqt "$SSCAN" '.surfaces.current.cloud == false')" "an ordinary run is not reported as cloud"
 SSCAN="$(CLAUDE_CODE_REMOTE=true bash "$ROOT/scripts/scan-project.sh" "$SF" --no-github 2>/dev/null)"
@@ -641,9 +651,9 @@ hook() { jq -n --arg c "$1" '{cwd: $c, source: "startup"}' | bash "$ROOT/scripts
 MA="$HOOK_TMP/machine-a/shared-proj"; MB="$HOOK_TMP/machine-b/shared-proj"
 mkdir -p "$MA" "$MB"
 OUT="$(PROJECT_OPTIMIZER_HOST=mac-a hook "$MA")"
-assert "$(printf '%s' "$OUT" | grep -q 'onboarding has not been run' && echo true || echo false)" \
+assert "$(grep -q 'onboarding has not been run' <<<"$OUT" && echo true || echo false)" \
   "a folder never onboarded is offered, and the offer says so"
-assert "$(printf '%s' "$OUT" | grep -q 'first Claude Code session' && echo false || echo true)" \
+assert "$(grep -q 'first Claude Code session' <<<"$OUT" && echo false || echo true)" \
   "the offer no longer claims this is the first session"
 PROJECT_OPTIMIZER_HOST=mac-a reg answers "$MA" '{"audience":"personal"}' >/dev/null
 PROJECT_OPTIMIZER_HOST=mac-a reg set "$MA" optimized cli-tool >/dev/null
@@ -652,7 +662,7 @@ assert "$([ -f "$PROJECT_OPTIMIZER_HOME/records/shared-proj.json" ] && echo true
 assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-a hook "$MA")" ] && echo true || echo false)" \
   "the machine that onboarded is silent"
 OUT="$(PROJECT_OPTIMIZER_HOST=mac-b hook "$MB")"
-assert "$(printf '%s' "$OUT" | grep -q 'onboarded on another machine (mac-a)' && echo true || echo false)" \
+assert "$(grep -q 'onboarded on another machine (mac-a)' <<<"$OUT" && echo true || echo false)" \
   "the other machine gets one offer naming where it was onboarded"
 GB="$(PROJECT_OPTIMIZER_HOST=mac-b reg get "$MB")"
 assert "$(jqt "$GB" '.appliedHere == false and .appliedElsewhere == ["mac-a"] and .answers.audience == "personal" and .archetype == "cli-tool"')" \
@@ -672,6 +682,31 @@ assert "$([ -z "$(PROJECT_OPTIMIZER_HOST=mac-c hook "$MC")" ] && echo true || ec
 assert "$(jqt "$(PROJECT_OPTIMIZER_HOST=mac-a reg get "$MA")" '.status == "optimized" and .appliedHere == true')" \
   "and leaves the project's status alone for the others"
 
+# A machine's name must not change with its network. On macOS the host name
+# comes from DHCP: a hotspot renamed one machine mid-session, and its own
+# records stopped recognising it as the machine that onboarded them.
+STUB="$TMP/stub-bin"; mkdir -p "$STUB"
+printf '#!/bin/sh\necho Stable-Name\n' > "$STUB/scutil"
+printf '#!/bin/sh\necho network-name\n' > "$STUB/hostname"
+chmod +x "$STUB/scutil" "$STUB/hostname"
+ph() { env -u PROJECT_OPTIMIZER_HOST PATH="$STUB:$PATH" bash -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh"; }
+assert "$([ "$(ph)" = "Stable-Name" ] && echo true || echo false)" \
+  "the machine name is the stable local host name, not the network one"
+printf '#!/bin/sh\nexit 1\n' > "$STUB/scutil"
+assert "$([ "$(ph)" = "network-name" ] && echo true || echo false)" \
+  "without a local host name, the host name is used"
+assert "$([ "$(PROJECT_OPTIMIZER_HOST=forced PATH="$STUB:$PATH" bash -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh")" = forced ] && echo true || echo false)" \
+  "PROJECT_OPTIMIZER_HOST overrides both"
+# A hook can run with a PATH that leaves out /usr/sbin. On macOS the stable name
+# must still be found there; elsewhere the host name stands in.
+ONLY="$TMP/only-hostname"; mkdir -p "$ONLY"
+printf '#!/bin/sh\necho network-name\n' > "$ONLY/hostname"; chmod +x "$ONLY/hostname"
+WANT=""; [ -x /usr/sbin/scutil ] && WANT="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || true)"
+[ -n "$WANT" ] || WANT="network-name"
+GOT="$(env -u PROJECT_OPTIMIZER_HOST PATH="$ONLY" "$BASH" -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh")"
+assert "$([ "$GOT" = "$WANT" ] && echo true || echo false)" \
+  "the stable name is found even when /usr/sbin is not on PATH (got: $GOT)"
+
 # A decline or a snooze is about the project, so it holds on every machine.
 DA="$HOOK_TMP/machine-a/not-a-project"; DB="$HOOK_TMP/machine-b/not-a-project"
 mkdir -p "$DA" "$DB"
@@ -686,7 +721,7 @@ mkdir -p "$RA" "$RB"
 ( cd "$RB" && git init -q . && git remote add origin https://github.com/other/twin )
 PROJECT_OPTIMIZER_HOST=mac-a reg set "$RA" optimized >/dev/null
 OUT="$(PROJECT_OPTIMIZER_HOST=mac-b hook "$RB")"
-assert "$(printf '%s' "$OUT" | grep -q 'onboarding has not been run' && echo true || echo false)" \
+assert "$(grep -q 'onboarding has not been run' <<<"$OUT" && echo true || echo false)" \
   "same folder name with a different remote is a different project"
 PROJECT_OPTIMIZER_HOST=mac-b reg set "$RB" declined >/dev/null
 assert "$(jqt "$(PROJECT_OPTIMIZER_HOST=mac-a reg get "$RA")" '.status == "optimized"')" \
@@ -695,7 +730,7 @@ assert "$(jqt "$(PROJECT_OPTIMIZER_HOST=mac-a reg get "$RA")" '.status == "optim
 RC="$HOOK_TMP/machine-c/twin"; mkdir -p "$RC"
 ( cd "$RC" && git init -q . && git remote add origin https://github.com/someone/twin.git )
 OUT="$(PROJECT_OPTIMIZER_HOST=mac-c hook "$RC")"
-assert "$(printf '%s' "$OUT" | grep -q 'another machine (mac-a)' && echo true || echo false)" \
+assert "$(grep -q 'another machine (mac-a)' <<<"$OUT" && echo true || echo false)" \
   "ssh and https forms of one remote match"
 
 # A folder name is untrusted text and becomes part of a file name.
@@ -705,7 +740,7 @@ reg set "$ODD" declined >/dev/null 2>&1
 assert "$([ -z "$(hook "$ODD")" ] && echo true || echo false)" "an oddly named folder is recorded and silenced"
 assert "$([ ! -e "$ROOT/PWNED2" ] && [ ! -e PWNED2 ] && [ -z "$(find "$PROJECT_OPTIMIZER_HOME" "$HOOK_TMP" -name PWNED2 2>/dev/null)" ] && echo true || echo false)" \
   "a hostile folder name runs nothing"
-assert "$(find "$PROJECT_OPTIMIZER_HOME/records" -type f | grep -q '[^A-Za-z0-9._/-]' && echo false || echo true)" \
+assert "$(grep -q '[^A-Za-z0-9._/-]' < <(find "$PROJECT_OPTIMIZER_HOME/records" -type f) && echo false || echo true)" \
   "record file names use a safe character set"
 
 # The hook's contract is that it never writes.
@@ -795,7 +830,7 @@ assert "$([ "$SAME_BEFORE" = "$(cksum < "$MH/records/same.json")" ] && echo true
   "a record the merge would not change is not rewritten"
 assert "$([ -z "$(mhook snooze-opt)$(mhook newer-dec)$(mhook both-opt)" ] && echo true || echo false)" \
   "after the merge, a project this machine onboarded or declined stays silent"
-assert "$(mhook opt-snooze | grep -q 'another machine (mac-a)' && echo true || echo false)" \
+assert "$(grep -q 'another machine (mac-a)' < <(mhook opt-snooze) && echo true || echo false)" \
   "a project onboarded only on the other machine gets its one offer"
 # A file-sync conflict copy is never read as a record, and is not listed as one.
 cp "$MH/records/both-opt.json" "$MH/records/both-opt.sync-conflict-20261213-120000-ABCDEFG.json"

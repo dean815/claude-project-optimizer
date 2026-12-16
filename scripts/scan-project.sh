@@ -90,7 +90,7 @@ if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
   else
     LAST_COMMIT_EPOCH=0
   fi
-  if printf '%s' "$REMOTE" | grep -qi 'github\.com'; then
+  if grep -qi 'github\.com' <<<"$REMOTE"; then
     SLUG="$(printf '%s' "$REMOTE" \
       | sed -E 's#^git@github\.com:##; s#^https?://github\.com/##; s#\.git$##')"
     GH_OWNER="${SLUG%%/*}"
@@ -147,12 +147,12 @@ if [ -f "$DIR/package.json" ]; then
   DEPS="$(jq -r '((.dependencies // {}) + (.devDependencies // {})) | keys[]' \
     "$DIR/package.json" 2>/dev/null || true)"
   for f in next react vue svelte express fastify vite astro remix nuxt electron; do
-    printf '%s\n' "$DEPS" | grep -qx "$f" && FRAMEWORKS="${FRAMEWORKS}${f}"$'\n'
+    grep -qx "$f" <<<"$DEPS" && FRAMEWORKS="${FRAMEWORKS}${f}"$'\n'
   done
-  printf '%s\n' "$DEPS" | grep -q '@modelcontextprotocol' \
+  grep -q '@modelcontextprotocol' <<<"$DEPS" \
     && FRAMEWORKS="${FRAMEWORKS}mcp-sdk"$'\n'
   for t in jest vitest mocha playwright @playwright/test cypress; do
-    printf '%s\n' "$DEPS" | grep -qx "$t" && FRAMEWORKS="${FRAMEWORKS}test:${t}"$'\n'
+    grep -qx "$t" <<<"$DEPS" && FRAMEWORKS="${FRAMEWORKS}test:${t}"$'\n'
   done
 fi
 # Word-boundary match so "mcp" inside an unrelated package name does not count.
@@ -194,7 +194,7 @@ if [ -f "$DIR/CLAUDE.md" ]; then
              | sed -E 's/^[[:space:]]*@//' | sort -u | head -20)
 fi
 # AGENTS.md on its own, with no CLAUDE.md importing it, still documents the project.
-if [ "$AGENTS_MD_BYTES" -gt 0 ] && ! printf '%s' "$CLAUDE_IMPORTS" | grep -qx 'AGENTS.md'; then
+if [ "$AGENTS_MD_BYTES" -gt 0 ] && ! grep -qx 'AGENTS.md' <<<"$CLAUDE_IMPORTS"; then
   INSTRUCTION_BYTES=$(( INSTRUCTION_BYTES + AGENTS_MD_BYTES ))
 fi
 
@@ -518,7 +518,7 @@ IN_CLOUD=false
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && IN_CLOUD=true
 REMOTE_CONTROL=false
 [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && REMOTE_CONTROL=true
-HOST_NAME="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+HOST_NAME="$(po_host)"
 
 # Claude config present in the folder that a clone would not contain.
 NOT_COMMITTED=""
@@ -601,7 +601,7 @@ if [ -f "$DIR/CLAUDE.md" ]; then
   CLAUDE_OWN_BYTES="$(grep -vE '^[[:space:]]*(@[A-Za-z0-9._/-]+[[:space:]]*)*$' "$DIR/CLAUDE.md" 2>/dev/null | wc -c | tr -d ' ')"
 fi
 IMPORTS_AGENTS=false
-printf '%s' "$CLAUDE_IMPORTS" | grep -qx 'AGENTS.md' && IMPORTS_AGENTS=true
+grep -qx 'AGENTS.md' <<<"$CLAUDE_IMPORTS" && IMPORTS_AGENTS=true
 
 AG_CLAUDE_DIR="${PROJECT_OPTIMIZER_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
 AG_CODEX_DIR="${PROJECT_OPTIMIZER_CODEX_DIR:-${CODEX_HOME:-${HOME}/.codex}}"
@@ -643,9 +643,9 @@ fi
 # In the commit log: agents sign their commits with a co-author line.
 if [ "$IS_REPO" = true ]; then
   TRAILERS="$(git -C "$DIR" log -300 --format=%b 2>/dev/null | grep -iE '^co-authored-by:' || true)"
-  printf '%s' "$TRAILERS" | grep -qiE 'claude'             && sign SIGNS_CLAUDE "commit co-author"
-  printf '%s' "$TRAILERS" | grep -qiE 'codex'              && sign SIGNS_CODEX "commit co-author"
-  printf '%s' "$TRAILERS" | grep -qiE 'antigravity|gemini' && sign SIGNS_AGY "commit co-author"
+  grep -qiE 'claude' <<<"$TRAILERS"             && sign SIGNS_CLAUDE "commit co-author"
+  grep -qiE 'codex' <<<"$TRAILERS"              && sign SIGNS_CODEX "commit co-author"
+  grep -qiE 'antigravity|gemini' <<<"$TRAILERS" && sign SIGNS_AGY "commit co-author"
 fi
 
 AGENTS_JSON="$(jq -n \
@@ -659,7 +659,7 @@ AGENTS_JSON="$(jq -n \
    {
     # How the instruction files are arranged for more than one agent.
     #   shared       AGENTS.md is the source and CLAUDE.md imports it
-    #   agents-only  AGENTS.md alone: Claude Code does not read it yet
+    #   agents-only  AGENTS.md alone: Claude Code reads it only in some sessions
     #   claude-only  CLAUDE.md alone: other agents have nothing to read
     #   split        both hold their own text and can drift apart
     #   none         no instruction file
