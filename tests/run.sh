@@ -687,6 +687,15 @@ assert "$([ "$(ph)" = "network-name" ] && echo true || echo false)" \
   "without a local host name, the host name is used"
 assert "$([ "$(PROJECT_OPTIMIZER_HOST=forced PATH="$STUB:$PATH" bash -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh")" = forced ] && echo true || echo false)" \
   "PROJECT_OPTIMIZER_HOST overrides both"
+# A hook can run with a PATH that leaves out /usr/sbin. On macOS the stable name
+# must still be found there; elsewhere the host name stands in.
+ONLY="$TMP/only-hostname"; mkdir -p "$ONLY"
+printf '#!/bin/sh\necho network-name\n' > "$ONLY/hostname"; chmod +x "$ONLY/hostname"
+WANT=""; [ -x /usr/sbin/scutil ] && WANT="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || true)"
+[ -n "$WANT" ] || WANT="network-name"
+GOT="$(env -u PROJECT_OPTIMIZER_HOST PATH="$ONLY" "$BASH" -c '. "$1"; po_host' _ "$ROOT/scripts/lib-record.sh")"
+assert "$([ "$GOT" = "$WANT" ] && echo true || echo false)" \
+  "the stable name is found even when /usr/sbin is not on PATH (got: $GOT)"
 
 # A decline or a snooze is about the project, so it holds on every machine.
 DA="$HOOK_TMP/machine-a/not-a-project"; DB="$HOOK_TMP/machine-b/not-a-project"

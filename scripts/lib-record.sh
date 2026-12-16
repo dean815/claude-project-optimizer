@@ -29,12 +29,19 @@ PO_LEGACY="${PO_HOME}/registry.json"
 # So macOS uses the local host name set in System Settings, which does not
 # change on its own. Elsewhere the host name is stable.
 po_host() {
-  local h=""
+  local h="" sc=""
   if [ -n "${PROJECT_OPTIMIZER_HOST:-}" ]; then
     printf '%s' "$PROJECT_OPTIMIZER_HOST"; return
   fi
+  # A hook can run with a short PATH that leaves out /usr/sbin, where macOS
+  # keeps scutil. Missing it would bring the network's name back, silently.
   if command -v scutil >/dev/null 2>&1; then
-    h="$(scutil --get LocalHostName 2>/dev/null || true)"
+    sc="scutil"
+  elif [ -x /usr/sbin/scutil ]; then
+    sc="/usr/sbin/scutil"
+  fi
+  if [ -n "$sc" ]; then
+    h="$("$sc" --get LocalHostName 2>/dev/null || true)"
   fi
   [ -n "$h" ] || h="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
   printf '%s' "${h:-unknown}"
