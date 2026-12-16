@@ -89,7 +89,7 @@ if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
     if [ -n "$tip" ] && [ -n "$(git -C "$DIR" branch -r --contains "$tip" 2>/dev/null)" ]; then
       continue
     fi
-    if [ -z "$upstream" ] || printf '%s' "$track" | grep -q 'ahead'; then
+    if [ -z "$upstream" ] || grep -q 'ahead' <<<"$track"; then
       UNMERGED="${UNMERGED}${name}"$'\n'
     fi
   done < <(git -C "$DIR" for-each-ref \
@@ -117,7 +117,7 @@ if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
              | awk '/^worktree /{print substr($0,10)}')
   WORKTREES_JSON="$(printf '%s\n' "$WT_ROWS" | jq -s -c '.' 2>/dev/null || echo '[]')"
 
-  if printf '%s' "$REMOTE" | grep -qi 'github\.com'; then
+  if grep -qi 'github\.com' <<<"$REMOTE"; then
     SLUG="$(printf '%s' "$REMOTE" | sed -E 's#^git@github\.com:##; s#^https?://github\.com/##; s#\.git$##')"
     GH_OWNER="${SLUG%%/*}"; GH_REPO="${SLUG##*/}"
   fi
@@ -143,7 +143,7 @@ if [ "$IS_REPO" = true ]; then
       LS="$(run_bounded 20 git -C "$DIR" ls-remote --heads --tags "$rname" || true)"
       [ -z "$LS" ] && continue
       REMOTE_CHECKED=true
-      if [ -n "$HEAD_SHA" ] && printf '%s' "$LS" | grep -q "$HEAD_SHA"; then
+      if [ -n "$HEAD_SHA" ] && grep -q "$HEAD_SHA" <<<"$LS"; then
         HEAD_ON_REMOTE=true
         REMOTES_WITH_HEAD="${REMOTES_WITH_HEAD}${rname}"$'\n'
       fi
