@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "instruction-files",
+      "title": "AGENTS.md is the source and CLAUDE.md imports it",
+      "appliesTo": "git",
+      "level": "required",
+      "check": {
+        "files": ["AGENTS.md", "CLAUDE.md"],
+        "contains": { "file": "CLAUDE.md", "text": "@AGENTS.md" }
+      },
+      "fix": "Make AGENTS.md the source of truth and have CLAUDE.md import it with a line reading @AGENTS.md. When there is no CLAUDE.md at all, run /init first."
+    },
+    {
+      "id": "issue-tracker-decision",
+      "title": "An issue-tracker decision is recorded: tracked or declined",
+      "appliesTo": "all",
+      "level": "required",
+      "check": {
+        "json": {
+          "file": "~/.config/my-tracker/projects.json",
+          "filter": "(.projects[$path].status // \"\") | IN(\"tracked\", \"declined\")"
+        }
+      },
+      "fix": "Ask whether this project should be tracked. To track it, run the tracker's own setup command with the project's absolute path. To decline, record the decline the same way."
+    },
+    {
+      "id": "agent-runner",
+      "title": "The repo is registered with the agent runner",
+      "appliesTo": "git",
+      "level": "optional",
+      "check": {
+        "json": {
+          "file": "~/.config/my-runner/config.json",
+          "filter": "any(.repositories[]?; ((.url // \"\") | ascii_downcase | rtrimstr(\".git\") | (endswith(\"/\" + $repo) or endswith(\":\" + $repo))))"
+        }
+      },
+      "fix": "Only for repos where agents should work unattended. Add the repo to the runner's config and restart the runner."
+    },
+    {
+      "id": "second-agent-config",
+      "title": "The second coding agent has its config for this repo",
+      "appliesTo": "git",
+      "level": "optional",
+      "check": {
+        "files": [".codex/config.toml"]
+      },
+      "fix": "Only when that agent will work in this repo. Add its config file beside AGENTS.md."
+    }
+  ]
+}

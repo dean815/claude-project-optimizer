@@ -1,0 +1,32 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-project-optimizer",
+  "owner": {
+    "name": "Dean Hicks",
+    "url": "https://github.com/dean815"
+  },
+  "metadata": {
+    "description": "Onboards new project directories and retires finished ones.",
+    "version": "0.8.2"
+  },
+  "plugins": [
+    {
+      "name": "project-optimizer",
+      "source": "./",
+      "description": "Offers onboarding for a project directory: scopes plugins and MCP servers to the project, writes or improves CLAUDE.md, checks directory organization, verifies GitHub configuration, and checks the project against your own checklist of standing workflows. Includes a read-only audit with a batch mode, and an archive workflow that inventories every store holding a project's state before anything is removed.",
+      "version": "0.8.2",
+      "author": {
+        "name": "Dean Hicks"
+      },
+      "homepage": "https://github.com/dean815/claude-project-optimizer",
+      "category": "productivity",
+      "keywords": [
+        "onboarding",
+        "project-setup",
+        "claude-md",
+        "github",
+        "configuration"
+      ]
+    }
+  ]
+}
